@@ -1,0 +1,15 @@
+node_modules/
+dist/
+sidecar/.venv/
+sidecar/__pycache__/
+**/__pycache__/
+*.pyc
+.pytest_cache/
+.*.work/
+.DS_Store
+release/
+sidecar/build/
+sidecar/dist/
+decompiled_*/
+sidecar/bin/
+*.tmp

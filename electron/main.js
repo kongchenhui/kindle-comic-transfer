@@ -1,0 +1,403 @@
+// Electron 主进程：管理 sidecar 生命周期、任务队列、文件对话框与配置持久化。
+const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { spawn } = require('child_process');
+const readline = require('readline');
+
+let mainWindow = null;
+let sidecar = null;
+let sidecarReady = null;
+let requestSeq = 0;
+const pending = new Map();
+const queue = [];
+let running = null;
+
+// --------------------------------------------------------------------------
+// 配置持久化
+//
+// 存在 userData 目录（~/Library/Application Support/Kindle 漫画传输/），
+// 而不是 localStorage：localStorage 跟着窗口 session，换个窗口或清缓存就没了。
+// --------------------------------------------------------------------------
+
+// 打包后 userData 是「~/Library/Application Support/Kindle 漫画传输」；
+// 开发时是「.../Electron」，和机器上其他 Electron 应用串台。
+// 这里统一按产品名建目录，两种模式共用同一份配置。
+const CONFIG_DIR = () =>
+  path.join(app.getPath('appData'), 'Kindle 漫画传输');
+
+const CONFIG_FILE = () => path.join(CONFIG_DIR(), 'settings.json');
+
+// 需要记住的字段。设备型号与输出格式是最重要的——换设备才需要改，
+// 其余选项多数时候沿用上次的值。
+const DEFAULT_SETTINGS = {
+  version: 1,
+  device: 'kpw6',
+  customWidth: 1272,
+  customHeight: 1696,
+  format: 'kfx',
+  outputDir: '',
+  rightToLeft: true,
+  fitMode: 'auto',
+  upscale: true,
+  marginPx: 0,
+  spreadMode: 'split',
+  cropMargins: true,
+  cropPageNumbers: true,
+  cropPower: 1.0,
+  grayscale: true,
+  autocontrast: true,
+  autolevel: false,
+  gamma: 1.0,
+  jpegQuality: 85,
+  virtualPanels: 'off',
+  autoTransfer: true,
+  view: 'split',
+};
+
+let settingsCache = null;
+
+function loadSettings() {
+  if (settingsCache) return settingsCache;
+  let loaded = {};
+  try {
+    const raw = fs.readFileSync(CONFIG_FILE(), 'utf-8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') loaded = parsed;
+  } catch (err) {
+    // 文件不存在或损坏：用默认值，不打断启动
+    if (err.code !== 'ENOENT') {
+      console.error('读取配置失败，使用默认值:', err.message);
+    }
+  }
+  // 只接受已知字段，避免旧版本遗留的垃圾字段累积
+  const merged = { ...DEFAULT_SETTINGS };
+  for (const key of Object.keys(DEFAULT_SETTINGS)) {
+    if (key in loaded && typeof loaded[key] === typeof DEFAULT_SETTINGS[key]) {
+      merged[key] = loaded[key];
+    }
+  }
+  settingsCache = merged;
+  return merged;
+}
+
+function saveSettings(partial) {
+  const current = loadSettings();
+  const next = { ...current };
+  for (const [key, value] of Object.entries(partial || {})) {
+    if (key in DEFAULT_SETTINGS) next[key] = value;
+  }
+  next.version = DEFAULT_SETTINGS.version;
+
+  // 落盘成功才更新缓存，否则内存状态会和磁盘不一致
+  try {
+    const file = CONFIG_FILE();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    // 先写临时文件再改名，避免写到一半崩溃留下半个 JSON
+    const tmp = `${file}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf-8');
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    console.error('保存配置失败:', err.message);
+    return { ok: false, error: String(err.message || err) };
+  }
+  settingsCache = next;
+  return { ok: true };
+}
+
+function sidecarPath() {
+  // 打包后 sidecar 是 extraResources 里的单文件可执行程序；
+  // 开发时用 venv 里的 python 跑源码。
+  if (app.isPackaged) {
+    const binary = path.join(
+      process.resourcesPath,
+      'sidecar',
+      process.platform === 'win32' ? 'kindletool.exe' : 'kindletool'
+    );
+    return { binary, args: [] };
+  }
+  const python = path.join(__dirname, '..', 'sidecar', '.venv', 'bin', 'python');
+  const script = path.join(__dirname, '..', 'sidecar', 'main.py');
+  return { binary: python, args: [script] };
+}
+
+function startSidecar() {
+  if (sidecar) return sidecarReady;
+
+  const { binary, args } = sidecarPath();
+  sidecar = spawn(binary, args, {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, PYTHONUNBUFFERED: '1' },
+  });
+
+  sidecarReady = new Promise((resolve) => {
+    const rl = readline.createInterface({ input: sidecar.stdout });
+    rl.on('line', (line) => {
+      if (!line.trim()) return;
+      let msg;
+      try {
+        msg = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (msg.event === 'ready') {
+        resolve(msg.data);
+        return;
+      }
+      if (msg.event) {
+        forwardEvent(msg);
+        return;
+      }
+      const entry = pending.get(msg.id);
+      if (entry) {
+        pending.delete(msg.id);
+        if (msg.ok) entry.resolve(msg.result);
+        else entry.reject(new Error(msg.error || 'sidecar 调用失败'));
+      }
+    });
+  });
+
+  sidecar.stderr.on('data', (chunk) => {
+    process.stderr.write(`[sidecar] ${chunk}`);
+  });
+
+  // 启动失败（找不到可执行文件等）必须能被感知，否则界面会一直卡在
+  // 「正在检测设备…」，而 sidecarReady 永远不 resolve。
+  sidecar.on('error', (err) => {
+    process.stderr.write(`[sidecar] 启动失败: ${err.message}\n`);
+    if (mainWindow) {
+      mainWindow.webContents.send('sidecar-failed', { message: String(err.message || err) });
+    }
+  });
+
+  sidecar.on('exit', (code) => {
+    for (const [, entry] of pending) {
+      entry.reject(new Error(`sidecar 退出（${code}）`));
+    }
+    pending.clear();
+    sidecar = null;
+    sidecarReady = null;
+    if (mainWindow) {
+      mainWindow.webContents.send('sidecar-exit', { code });
+    }
+  });
+
+  return sidecarReady;
+}
+
+function call(cmd, args = {}) {
+  return startSidecar().then(
+    () =>
+      new Promise((resolve, reject) => {
+        const id = ++requestSeq;
+        pending.set(id, { resolve, reject });
+        sidecar.stdin.write(JSON.stringify({ id, cmd, args }) + '\n');
+      })
+  );
+}
+
+function forwardEvent(msg) {
+  handleSidecarEvent(msg);
+}
+
+// --------------------------------------------------------------------------
+// 任务队列：串行执行，转换完成后自动传输
+// --------------------------------------------------------------------------
+
+async function runQueue() {
+  if (running) return;
+  const item = queue.shift();
+  if (!item) return;
+  running = item;
+
+  const send = (channel, payload) => {
+    if (mainWindow) mainWindow.webContents.send(channel, payload);
+  };
+
+  try {
+    send('queue-item-start', { id: item.id });
+    const result = await call('convert_async', { id: item.id, job: item.job });
+    if (!result || !result.started) throw new Error('任务未能启动');
+    // 结果通过 sidecar-event 的 done/error 事件回来，由 onJobDone 处理
+  } catch (err) {
+    send('queue-item-error', { id: item.id, message: String(err.message || err) });
+    running = null;
+    setImmediate(runQueue);
+  }
+}
+
+// 把 sidecar 的异步事件转给渲染进程，并推进队列状态
+function handleSidecarEvent(msg) {
+  if (!mainWindow) return;
+  mainWindow.webContents.send('sidecar-event', msg);
+
+  // 传输进度：此时 running 就是正在自动传输的那个队列项
+  if (msg.event === 'transfer-progress' && running) {
+    mainWindow.webContents.send('transfer-progress', {
+      id: running.id,
+      ...(msg.data || {}),
+    });
+  }
+
+  if (msg.event === 'done' || msg.event === 'error') {
+    const item = running;
+    if (item && item.id === msg.job) {
+      const ok = msg.event === 'done' && msg.data.ok;
+      mainWindow.webContents.send('queue-item-done', {
+        id: item.id,
+        ok,
+        data: msg.data,
+      });
+      // 自动传输
+      if (ok && item.transfer) {
+        call('transfer', { files: [msg.data.output] })
+          .then((r) => mainWindow.webContents.send('transfer-result', { id: item.id, ...r }))
+          .catch((e) =>
+            mainWindow.webContents.send('transfer-result', {
+              id: item.id,
+              ok: false,
+              error: String(e.message || e),
+            })
+          )
+          .finally(() => {
+            running = null;
+            setImmediate(runQueue);
+          });
+        return;
+      }
+      running = null;
+      setImmediate(runQueue);
+    }
+  }
+}
+
+// --------------------------------------------------------------------------
+// IPC
+// --------------------------------------------------------------------------
+
+ipcMain.handle('sidecar-call', async (_event, { cmd, args }) => {
+  return call(cmd, args);
+});
+
+ipcMain.handle('settings-load', async () => {
+  return { ...loadSettings(), configFile: CONFIG_FILE() };
+});
+
+ipcMain.handle('settings-save', async (_event, partial) => {
+  return saveSettings(partial);
+});
+
+ipcMain.handle('pick-files', async (_event, options = {}) => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: options.title || '选择漫画文件',
+    properties: options.folder ? ['openDirectory', 'multiSelections'] : ['openFile', 'multiSelections'],
+    filters: options.folder
+      ? undefined
+      : [
+          { name: '漫画文件', extensions: ['cbz', 'zip', 'cbr', 'rar', 'cb7', '7z', 'pdf', 'epub', 'mobi', 'azw', 'azw3', 'kfx'] },
+          { name: '所有文件', extensions: ['*'] },
+        ],
+  });
+  return result.canceled ? [] : result.filePaths;
+});
+
+ipcMain.handle('pick-output-dir', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: '选择输出目录',
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  return result.canceled ? null : result.filePaths[0];
+});
+
+ipcMain.handle('pick-output-file', async (_event, { defaultName, format }) => {
+  const result = await dialog.showSaveDialog(mainWindow, {
+    title: '保存为',
+    defaultPath: defaultName,
+    filters: [{ name: format.toUpperCase(), extensions: [format] }],
+  });
+  return result.canceled ? null : result.filePath;
+});
+
+ipcMain.handle('queue-add', async (_event, items) => {
+  for (const item of items) queue.push(item);
+  runQueue();
+  return { queued: queue.length, running: running ? running.id : null };
+});
+
+ipcMain.handle('queue-cancel', async (_event, id) => {
+  if (running && running.id === id) {
+    return call('cancel', { id });
+  }
+  const idx = queue.findIndex((i) => i.id === id);
+  if (idx >= 0) queue.splice(idx, 1);
+  return { ok: true };
+});
+
+ipcMain.handle('queue-clear', async () => {
+  queue.length = 0;
+  return { ok: true };
+});
+
+ipcMain.handle('queue-state', async () => ({
+  queued: queue.map((i) => ({ id: i.id, name: path.basename(i.job.input_path) })),
+  running: running ? { id: running.id, name: path.basename(running.job.input_path) } : null,
+}));
+
+ipcMain.handle('open-path', async (_event, target) => {
+  shell.showItemInFolder(target);
+  return { ok: true };
+});
+
+ipcMain.handle('open-external', async (_event, url) => {
+  await shell.openExternal(url);
+  return { ok: true };
+});
+
+// --------------------------------------------------------------------------
+// 窗口
+// --------------------------------------------------------------------------
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 860,
+    minWidth: 1024,
+    minHeight: 680,
+    title: 'Kindle 漫画传输',
+    titleBarStyle: 'hiddenInset',
+    backgroundColor: '#14151a',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+}
+
+app.whenReady().then(async () => {
+  createWindow();
+  try {
+    await startSidecar();
+  } catch (err) {
+    console.error('sidecar 启动失败', err);
+  }
+});
+
+app.on('window-all-closed', () => {
+  if (sidecar) sidecar.kill();
+  if (process.platform !== 'darwin') app.quit();
+});
+
+app.on('activate', () => {
+  if (BrowserWindow.getAllWindows().length === 0) createWindow();
+});
+
+app.on('before-quit', () => {
+  if (sidecar) sidecar.kill();
+});

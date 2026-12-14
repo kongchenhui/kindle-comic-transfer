@@ -1,0 +1,90 @@
+{
+  "name": "kindle-comic-transfer",
+  "version": "0.1.0",
+  "description": "漫画特调的 Kindle 传输工具：按设备分辨率适配、居中排版、USB 直传",
+  "main": "electron/main.js",
+  "private": true,
+  "author": "",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "start": "npm run build:helper && vite build && electron .",
+    "electron:dev": "electron .",
+    "build:helper": "./scripts/build-kindlemtp.sh",
+    "build:sidecar": "cd sidecar && .venv/bin/python -m PyInstaller kindletool.spec --noconfirm --log-level WARN",
+    "pack": "npm run build && npm run build:helper && npm run build:sidecar && electron-builder --mac --dir && ./scripts/sign-adhoc.sh \"release/mac-arm64/Kindle 漫画传输.app\"",
+    "dist": "npm run build && npm run build:helper && npm run build:sidecar && electron-builder --mac && ./scripts/sign-adhoc.sh \"release/mac-arm64/Kindle 漫画传输.app\"",
+    "test:sidecar": "cd sidecar && .venv/bin/python -m pytest tests -q"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "vite": "^8.4.2"
+  },
+  "build": {
+    "appId": "com.kindletool.comictransfer",
+    "productName": "Kindle 漫画传输",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**/*",
+      "dist/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "sidecar/dist/kindletool",
+        "to": "sidecar/kindletool"
+      },
+      {
+        "from": "sidecar/bin/kindlemtp",
+        "to": "sidecar/kindlemtp"
+      }
+    ],
+    "mac": {
+      "icon": "build/icon.icns",
+      "category": "public.app-category.utilities",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "darkModeSupport": true,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "identity": null
+    },
+    "dmg": {
+      "title": "Kindle 漫画传输 ${version}",
+      "contents": [
+        {
+          "x": 130,
+          "y": 220
+        },
+        {
+          "x": 410,
+          "y": 220,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ],
+      "window": {
+        "width": 540,
+        "height": 400
+      }
+    },
+    "compression": "maximum",
+    "npmRebuild": false
+  }
+}
