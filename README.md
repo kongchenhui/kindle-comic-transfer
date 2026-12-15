@@ -116,6 +116,26 @@ macOS 会拒绝启动。签名顺序必须是 sidecar → framework → helper �
 有证书时把 `package.json` 里 `build.mac.identity` 设为证书名即可让
 electron-builder 自己签名，不需要这个脚本。
 
+### 自动化流水线
+
+两条 GitHub Actions 流水线。流水线里的官方 actions 用最新大版本，Node 用当前
+LTS，pip 依赖不锁小版本、每次取最新；Python 按 sidecar 要求固定 3.12：
+
+- **PR**（`.github/workflows/pr.yml`）：PR 和 push 到 `main` 时，
+  在 Ubuntu 上跑渲染层的类型检查与生产构建，在 macOS 上跑 sidecar 测试。
+- **发布**（`.github/workflows/release.yml`）：推送 `v*` tag 时，先校验 tag
+  与 `package.json` 的 `version` 一致，再在 macOS 上编译 MTP 助手、打包
+  sidecar、生成 DMG/ZIP 并做 ad-hoc 签名，最后自动创建 GitHub Release；
+  手动触发时只构建并上传产物，不创建 Release。
+
+发布新版本：
+
+1. 改 `package.json` 的 `version`；
+2. 需要自定义说明时新增 `docs/release-notes/vX.Y.Z.md`（没有则用 GitHub 自动生成的说明）；
+3. commit 后打 tag `vX.Y.Z` 并推送 tag，CI 自动创建 Release。
+
+Release 统一由 tag 推送创建，不要在网页手动创建。
+
 ## 测试
 
 ```bash

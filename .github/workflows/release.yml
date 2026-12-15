@@ -1,0 +1,127 @@
+name: Release
+
+# Tag push publishes a release. Manual runs only build the app and upload it
+# as an artifact, so the packaging steps can be checked without tagging.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: 构建 macOS 安装包
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      # 官方 actions 均使用当前最新大版本。
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      # tag 和 package.json 的版本必须一致，否则宁可失败也不发出错误的版本。
+      - name: 校验 tag 与 package.json 版本一致
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          pkg="v$(node -p "require('./package.json').version")"
+          if [ "$pkg" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME 与 package.json 版本 $pkg 不一致"
+            exit 1
+          fi
+
+      - name: 安装依赖
+        run: npm ci
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      # package.json 里的 build:sidecar 固定调用 sidecar/.venv/bin/python，
+      # 所以这里也把虚拟环境建在 sidecar/.venv，而不是用 runner 的全局 Python。
+      # 依赖不锁小版本，每次取当前最新。
+      - name: 创建 sidecar 虚拟环境并安装依赖
+        run: |
+          python -m venv sidecar/.venv
+          sidecar/.venv/bin/python -m pip install --upgrade pip
+          sidecar/.venv/bin/python -m pip install "pillow>=11" pymupdf py7zr rarfile pytest pyinstaller
+
+      - name: 运行 sidecar 测试
+        working-directory: sidecar
+        run: .venv/bin/python -m pytest tests -q
+
+      # build:helper 需要 libmtp 头文件，Homebrew 前缀默认 /opt/homebrew。
+      - name: 安装 libmtp
+        run: brew install libmtp
+
+      # npm run dist：构建界面 → 编译 MTP 助手 → 打包 sidecar →
+      # electron-builder 生成 DMG/ZIP → ad-hoc 签名。
+      - name: 打包
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist
+
+      - name: 列出产物
+        run: ls -lh release
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac-arm64
+          if-no-files-found: error
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/*.blockmap
+          retention-days: 7
+
+  release:
+    name: 创建 GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # 只有这个 job 需要写 Release；构建 job 保持只读。
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: mac-arm64
+          path: artifacts
+
+      # 有对应 tag 的说明文件就读它，没有就交给 GitHub 自动生成。
+      - name: 读取 Release 说明
+        id: notes
+        shell: bash
+        run: |
+          f="docs/release-notes/${GITHUB_REF_NAME}.md"
+          if [ -f "$f" ]; then
+            echo "body_path=$f" >> "$GITHUB_OUTPUT"
+            echo "使用 $f 作为 Release 说明"
+          else
+            echo "未找到 $f，回退为自动生成说明"
+          fi
+
+      - uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Kindle 漫画传输 ${{ github.ref_name }}
+          body_path: ${{ steps.notes.outputs.body_path }}
+          generate_release_notes: ${{ steps.notes.outputs.body_path == '' }}
+          files: |
+            artifacts/*.dmg
+            artifacts/*.zip
+            artifacts/*.blockmap
+          fail_on_unmatched_files: true

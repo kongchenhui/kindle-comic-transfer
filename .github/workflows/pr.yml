@@ -1,0 +1,63 @@
+name: PR
+
+# Pull requests are the main gate. Pushes to main run the same checks so a
+# merge that slipped through cannot leave the default branch broken.
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or PR makes the older run pointless.
+concurrency:
+  group: pr-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  renderer:
+    name: 渲染层构建
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # 官方 actions 均使用当前最新大版本。
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      # npm run build 同时跑 tsc --noEmit 和 vite build。
+      - name: 类型检查并构建
+        run: npm run build
+
+  sidecar:
+    name: sidecar 测试
+    # 应用只跑 macOS，测试里的字体样本与 USB 检测约定也以 macOS 为准，
+    # 放到 macOS runner 上跑，和开发机保持一致。
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      # 不锁小版本，流水线每次都装当前最新的依赖；
+      # 依赖清单与 README 的 sidecar 安装命令保持一致。
+      - name: 安装 sidecar 依赖
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "pillow>=11" pymupdf py7zr rarfile pytest
+
+      - name: 运行测试
+        working-directory: sidecar
+        run: python -m pytest tests -q
