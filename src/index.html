@@ -4,6 +4,16 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Kindle</title>
+  <script>
+    // 主题由主进程在创建窗口时同步下发；必须在首帧绘制前写入 data-theme，
+    // 否则会先按默认暗色渲染，等设置异步加载完再切换成亮色。
+    (function () {
+      var resolved = window.kindle && window.kindle.initialResolvedTheme;
+      if (resolved === 'light' || resolved === 'dark') {
+        document.documentElement.dataset.theme = resolved;
+      }
+    })();
+  </script>
 </head>
 <body>
   <div id="root"></div>

@@ -210,6 +210,9 @@ npm run dev         # 仅启动渲染层开发服务器
 - `ThemeProvider` 会把 `system` 按 `prefers-color-scheme` 解析成暗/亮，并监听系统主题变化；
   解析结果写到 `<html data-theme="dark|light">`，组件样式只引用 CSS 变量（`--color-*`）。
   新增颜色时必须在两套主题里同时定义。
+- 启动时不闪烁：主进程创建窗口前同步读取 `settings.json` 的主题偏好，把解析后的
+  `dark|light` 通过 `additionalArguments` 交给 preload；`src/index.html` 的内联脚本在首帧前
+  写入 `<html data-theme>`，窗口 `backgroundColor` 也取同一主题的 `--color-background`。
 - 语言和主题与原有设置一起保存在 `settings.json`（`language`、`theme` 字段），
   `electron/main.js` 的 `DEFAULT_SETTINGS` 白名单已扩展；旧配置文件缺少这两个字段时
   自动使用默认值。

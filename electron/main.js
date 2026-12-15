@@ -1,5 +1,5 @@
 // Electron 主进程：管理 sidecar 生命周期、任务队列、文件对话框与配置持久化。
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
@@ -27,6 +27,32 @@ const CONFIG_DIR = () =>
   path.join(app.getPath('appData'), 'Kindle 漫画传输');
 
 const CONFIG_FILE = () => path.join(CONFIG_DIR(), 'settings.json');
+
+const THEME_PREFERENCES = new Set(['dark', 'light', 'system']);
+
+// 与 styles/themes/*.less 里的 --color-background 保持一致，
+// 避免窗口显示到首帧渲染前露出另一种主题的底色。
+const WINDOW_BACKGROUND = {
+  dark: '#0f172a',
+  light: '#f8fafc',
+};
+
+function normalizeThemePreference(value) {
+  return typeof value === 'string' && THEME_PREFERENCES.has(value) ? value : 'dark';
+}
+
+function resolveTheme(preference) {
+  return preference === 'system'
+    ? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light')
+    : preference;
+}
+
+function applyWindowBackground(preference) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.setBackgroundColor(
+    WINDOW_BACKGROUND[resolveTheme(normalizeThemePreference(preference))]
+  );
+}
 
 // 需要记住的字段。设备型号与输出格式是最重要的——换设备才需要改，
 // 其余选项多数时候沿用上次的值。
@@ -286,7 +312,11 @@ ipcMain.handle('settings-load', async () => {
 });
 
 ipcMain.handle('settings-save', async (_event, partial) => {
-  return saveSettings(partial);
+  const result = saveSettings(partial);
+  if (result.ok && partial && typeof partial.theme === 'string') {
+    applyWindowBackground(partial.theme);
+  }
+  return result;
 });
 
 ipcMain.handle('pick-files', async (_event, options = {}) => {
@@ -360,6 +390,11 @@ ipcMain.handle('open-external', async (_event, url) => {
 // --------------------------------------------------------------------------
 
 function createWindow() {
+  // 首帧前就要知道主题：从主进程同步读取已保存的偏好，随窗口参数下发给
+  // preload，页面可在绘制前写入 data-theme，并把窗口底色设成同一主题。
+  const themePreference = normalizeThemePreference(loadSettings().theme);
+  const resolvedTheme = resolveTheme(themePreference);
+
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 860,
@@ -367,11 +402,15 @@ function createWindow() {
     minHeight: 680,
     title: 'Kindle 漫画传输',
     titleBarStyle: 'hiddenInset',
-    backgroundColor: '#14151a',
+    backgroundColor: WINDOW_BACKGROUND[resolvedTheme],
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      additionalArguments: [
+        `--initial-theme-preference=${themePreference}`,
+        `--initial-resolved-theme=${resolvedTheme}`,
+      ],
     },
   });
 
@@ -383,6 +422,10 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  // 系统主题变化时，仅「跟随系统」的窗口底色需要跟着更新。
+  nativeTheme.on('updated', () => {
+    applyWindowBackground(loadSettings().theme);
+  });
   createWindow();
   try {
     await startSidecar();

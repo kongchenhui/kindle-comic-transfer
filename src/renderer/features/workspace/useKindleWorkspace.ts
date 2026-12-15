@@ -26,6 +26,7 @@ import type {
 } from '../../types/kindle';
 import { errorMessage } from '../../utils/errors';
 import { basename } from '../../utils/format';
+import { isThemeName } from '../../utils/guards';
 import type {
   DeviceStatus,
   PreviewSuccess,
@@ -58,11 +59,20 @@ function makeInitialQueueItem(item: QueueAddItem): QueueItem {
   };
 }
 
+/**
+ * 首帧就使用持久化的主题偏好，避免在设置异步加载完成前被
+ * DEFAULT_FORM 的默认主题覆盖。
+ */
+function createInitialForm(): FormState {
+  const initialTheme = window.kindle?.initialTheme;
+  return isThemeName(initialTheme) ? { ...DEFAULT_FORM, theme: initialTheme } : DEFAULT_FORM;
+}
+
 export function useKindleWorkspace(): Workspace {
   const { t } = useTranslation();
   const { showToast } = useToast();
 
-  const [form, setForm, formRef] = useRefState<FormState>(DEFAULT_FORM);
+  const [form, setForm, formRef] = useRefState<FormState>(createInitialForm());
   const [devices, setDevices] = useRefState<DevicePreset[]>([]);
   const [files, setFiles, filesRef] = useRefState<FileEntry[]>([]);
   const [activeFile, setActiveFile, activeFileRef] = useRefState<number>(-1);

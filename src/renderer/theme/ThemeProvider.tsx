@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
   type ReactNode,
@@ -47,7 +48,8 @@ export function ThemeProvider({ theme, onThemeChange, children }: ThemeProviderP
 
   const resolvedTheme: ResolvedTheme = theme === 'system' ? systemTheme : theme;
 
-  useEffect(() => {
+  // 布局阶段写入，避免主题变更后先以旧主题绘制一帧。
+  useLayoutEffect(() => {
     document.documentElement.dataset.theme = resolvedTheme;
   }, [resolvedTheme]);
 
