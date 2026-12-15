@@ -144,10 +144,75 @@ sidecar/kindletool/
   writers/      PDF、AZW3 写入器
   readers/      各种输入格式
 electron/       主进程与 IPC
-src/            界面
+src/
+  index.html                  Vite 入口页（仅挂载 #root）
+  renderer/                   渲染层（React + TypeScript）
+    main.tsx                  React 启动与 Provider 组合
+    App.tsx                   三栏布局与文档元数据同步
+    components/               展示组件（按区域分组）
+      layout/                 TopBar、ActionBar
+      source/                 拖放区、文件列表、漫画源面板
+      device/ output/         设备与输出面板
+      preview/                预览区
+      settings/               版面、裁切、跨页、画质、阅读增强
+      queue/                  队列项渲染
+      preferences/            语言与主题切换
+      common/                 图标、Panel、字段控件、Toast
+    features/workspace/       业务状态编排（预览缓存、队列事件、设置持久化）
+    services/                 任务/设置转换、window.kindle 语义封装
+    api/                      preload 安全桥入口
+    hooks/                    可复用的 React hooks
+    i18n/                     i18next 配置与 zh-CN/en 资源
+    theme/                    主题元数据与 ThemeProvider
+    styles/                   全局 Less（令牌/主题变量/reset）与共享控件 ui.less
+    types/                    IPC 与表单类型契约
+    utils/                    格式化、类型守卫等纯函数
 scripts/        ad-hoc 签名、build-kindlemtp.sh（编译 MTP 助手）
 build/          图标与 entitlements
 ```
+
+## 渲染层开发
+
+界面使用 React 19 + TypeScript + Vite。样式采用 **Less + CSS Modules**：
+
+- **全局样式直接使用 Less**：`styles/index.less` 引入设计令牌、暗/亮主题变量、reset，
+  以及共享控件样式 `styles/ui.less`（`.btn`、`.input`、`.panel`、`.field`、`.switch` 等
+  全局类名）。
+- **组件/区域私有样式使用 CSS Modules**：放在组件旁的 `*.module.less`，通过
+  `import styles from './X.module.less'` 消费哈希类名，避免样式串扰。
+- 交互控件保留原有 `id`（如 `#deviceSelect`、`#btnStart`），便于调试和自动化测试定位。
+- 控件尺寸令牌在 `styles/tokens.less`：`--control-height-xs/sm/md`（24 / 28 / 34px）分别用于
+  图标按钮、紧凑工具条、默认表单与顶栏；配套的 `--control-font-*`、`--control-padding-x-*`
+  与高度一起选取，同一行的控件必须使用同一档尺寸。对应类为 `.btn` / `.btn-sm`、
+  `.input`、`.switch` / `.switch-sm`、`.seg`、`.tab`。
+
+```bash
+npm run typecheck   # tsc --noEmit
+npm run build       # 类型检查 + 生产构建
+npm run dev         # 仅启动渲染层开发服务器
+```
+
+### 国际化
+
+- 框架：`react-i18next` + `i18next`，语言资源在 `src/renderer/i18n/locales/zh-CN.ts`、`en.ts`。
+- 默认语言与回退语言均为 `zh-CN`；`en` 缺少的键会回退到中文。设置里非法的 `language`
+  值也会回退到 `zh-CN`。
+- 组件只写 `t('key')`；带插值用 `t('key', { count })`。Toast 与设备状态保存的是
+  `key + 参数` 而非翻译后的字符串，因此切换语言时已显示的内容也会跟着切换。
+- 新增文案：同时在两个资源文件加同一个键（`en` 受 `typeof zhCN` 约束，缺键无法通过
+  类型检查）。后端的错误文本、设备名与 sidecar 的裁切原因属于运行时数据，不在此翻译；
+  sidecar 固定的中文裁切原因在 `utils/preview.ts` 中做句式映射。
+
+### 主题
+
+- 主题偏好有 `dark`（默认）、`light`、`system`（跟随系统）；元数据在 `src/renderer/theme/themes.ts`，
+  颜色变量集中在 `src/renderer/styles/themes/dark.less` 与 `light.less`。
+- `ThemeProvider` 会把 `system` 按 `prefers-color-scheme` 解析成暗/亮，并监听系统主题变化；
+  解析结果写到 `<html data-theme="dark|light">`，组件样式只引用 CSS 变量（`--color-*`）。
+  新增颜色时必须在两套主题里同时定义。
+- 语言和主题与原有设置一起保存在 `settings.json`（`language`、`theme` 字段），
+  `electron/main.js` 的 `DEFAULT_SETTINGS` 白名单已扩展；旧配置文件缺少这两个字段时
+  自动使用默认值。
 
 ## 验证情况
 

@@ -1,0 +1,85 @@
+.queue-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.queue-list-inline {
+  flex-direction: row;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  gap: var(--space-2);
+
+  .queue-item {
+    min-width: 200px;
+    max-width: 260px;
+    flex-shrink: 0;
+  }
+
+  .queue-empty {
+    color: var(--color-muted-foreground);
+    font-size: 12px;
+  }
+}
+
+.queue-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  background: var(--color-muted);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  transition: border-color var(--transition);
+
+  &.active {
+    border-color: var(--color-primary);
+  }
+}
+
+.queue-item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.queue-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.queue-meta {
+  color: var(--color-muted-foreground);
+  font-size: 11px;
+}
+
+.progress {
+  height: 4px;
+  background: var(--color-border);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.progress-bar {
+  height: 100%;
+  background: var(--color-primary);
+  width: 0;
+  transition: width 200ms ease;
+}
+
+.queue-item.done .progress-bar {
+  background: var(--color-success);
+}
+
+.queue-item.error .progress-bar {
+  background: var(--color-destructive);
+}

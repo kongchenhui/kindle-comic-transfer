@@ -1,0 +1,27 @@
+/* 与主题无关的设计令牌（字体、间距、圆角、动效）。 */
+:root {
+  --font-sans: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  /* 控件尺寸体系：xs = 图标按钮，sm = 紧凑工具条，md = 默认表单/顶栏。
+     同一行的配套控件必须选取同一档尺寸（高度、字号、横向内边距一起匹配）。 */
+  --control-height-xs: 24px;
+  --control-height-sm: 28px;
+  --control-height-md: 34px;
+  --control-font-sm: 12px;
+  --control-font-md: 13px;
+  --control-padding-x-sm: var(--space-3);
+  --control-padding-x-md: var(--space-4);
+
+  --radius: 8px;
+  --radius-sm: 6px;
+  --transition: 150ms ease;
+}

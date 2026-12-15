@@ -1,0 +1,255 @@
+// 全局共享控件样式：直接使用 Less 编写，类名全局生效（.btn/.input/.panel/.field 等）。
+// 组件/区域私有样式才使用组件旁的 *.module.less。
+
+.panel {
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.panel-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--color-muted-foreground);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.field-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+
+.field-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--color-muted-foreground);
+
+  output {
+    font-family: var(--font-mono);
+    color: var(--color-foreground);
+  }
+}
+
+.input {
+  width: 100%;
+  height: var(--control-height-md);
+  padding: 0 var(--space-2);
+  background: var(--color-muted);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-foreground);
+  font-family: inherit;
+  font-size: var(--control-font-md);
+  transition: border-color var(--transition);
+
+  &:hover {
+    border-color: var(--color-muted-foreground);
+  }
+}
+
+// 原生 select 箭头在不同平台上位置不可控；关闭原生箭头，改用主题变量里的 SVG，
+// 明确控制箭头距右边框的间距（right 9px）和文本右侧留白（padding-right 28px）。
+select.input {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: var(--select-arrow);
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 12px 12px;
+  padding-right: 28px;
+  cursor: pointer;
+}
+
+.input-with-btn {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+
+  // 输入框 34px、按钮默认 36px / 小按钮 28px，并排时高度不齐；
+  // 并列控件统一按输入框高度对齐。
+  > .input,
+  > .btn {
+    height: var(--control-height-md);
+  }
+}
+
+.range {
+  width: 100%;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+}
+
+.switch {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--control-font-md);
+  cursor: pointer;
+  min-height: var(--control-height-md);
+
+  input {
+    width: 16px;
+    height: 16px;
+    accent-color: var(--color-primary);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+}
+
+.switch-inline {
+  font-size: var(--control-font-sm);
+  color: var(--color-muted-foreground);
+}
+
+// 紧凑场景（如文件工具条）与 btn-sm 配套使用
+.switch-sm {
+  min-height: var(--control-height-sm);
+}
+
+.hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-muted-foreground);
+  line-height: 1.45;
+}
+
+.input:focus-visible,
+.btn:focus-visible,
+.seg:focus-visible,
+.switch input:focus-visible + span {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  height: var(--control-height-md);
+  padding: 0 var(--control-padding-x-md);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  font-family: inherit;
+  font-size: var(--control-font-md);
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background var(--transition), border-color var(--transition), opacity var(--transition);
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+}
+
+.btn-primary {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+
+  &:hover:not(:disabled) {
+    background: var(--color-secondary);
+  }
+}
+
+.btn-ghost {
+  background: transparent;
+  border-color: var(--color-border);
+  color: var(--color-foreground);
+
+  &:hover:not(:disabled) {
+    background: var(--color-muted);
+  }
+}
+
+.btn-sm {
+  height: var(--control-height-sm);
+  padding: 0 var(--control-padding-x-sm);
+  font-size: var(--control-font-sm);
+}
+
+.btn-danger {
+  background: transparent;
+  border-color: var(--color-border);
+  color: var(--color-destructive);
+
+  &:hover:not(:disabled) {
+    background: var(--color-destructive-hover-background);
+  }
+}
+
+.segmented {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.seg {
+  height: var(--control-height-md);
+  border: none;
+  border-right: 1px solid var(--color-border);
+  background: var(--color-muted);
+  color: var(--color-muted-foreground);
+  font-family: inherit;
+  font-size: var(--control-font-md);
+  cursor: pointer;
+  transition: background var(--transition), color var(--transition);
+
+  &:last-child {
+    border-right: none;
+  }
+
+  &:hover {
+    color: var(--color-foreground);
+  }
+
+  &[aria-checked='true'] {
+    background: var(--color-primary);
+    color: var(--color-on-primary);
+    font-weight: 600;
+  }
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-height-xs);
+  height: var(--control-height-xs);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-muted-foreground);
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  transition: background var(--transition), color var(--transition);
+
+  &:hover {
+    background: var(--color-border);
+    color: var(--color-foreground);
+  }
+}

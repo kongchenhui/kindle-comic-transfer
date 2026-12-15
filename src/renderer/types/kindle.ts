@@ -1,0 +1,315 @@
+// 渲染进程与 preload（window.kindle）之间的数据契约。
+// 字段与 sidecar / electron 的实际 JSON 载荷一一对应，渲染层其他模块只依赖这些类型。
+
+export type OutputFormat = 'kfx' | 'azw3' | 'pdf';
+export type FitMode = 'auto' | 'contain' | 'fill' | 'stretch';
+export type SpreadMode = 'split' | 'rotate' | 'none';
+export type VirtualPanelsMode = 'off' | 'horizontal' | 'vertical';
+export type PreviewView = 'split' | 'source' | 'result';
+export type ThemeName = 'dark' | 'light' | 'system';
+export type LanguageCode = 'zh-CN' | 'en';
+
+export interface DevicePreset {
+  key: string;
+  name: string;
+  width: number;
+  height: number;
+  color: boolean;
+  mtp: boolean;
+  ppi: number;
+}
+
+export type ProbeResult =
+  | {
+      ok: true;
+      path: string;
+      title: string;
+      author: string;
+      pages: number;
+      right_to_left: boolean;
+      warnings: string[];
+    }
+  | { ok: false; path: string; error: string };
+
+export interface ConversionJob {
+  input_path: string;
+  output_path: string;
+  output_format: OutputFormat;
+  device: string;
+  custom_width: number;
+  custom_height: number;
+  title: string;
+  author: string;
+  right_to_left: boolean;
+  fit_mode: FitMode;
+  upscale: boolean;
+  margin_px: number;
+  spread_mode: SpreadMode;
+  crop_margins: boolean;
+  crop_page_numbers: boolean;
+  crop_power: number;
+  grayscale: boolean;
+  autocontrast: boolean;
+  autolevel: boolean;
+  gamma: number;
+  jpeg_quality: number;
+  virtual_panels: VirtualPanelsMode;
+}
+
+export interface LayoutResult {
+  canvas: [number, number];
+  content: [number, number];
+  offset: [number, number];
+  scale: number;
+  mode: string;
+  crop_box: [number, number, number, number] | null;
+  upscaled: boolean;
+  notes: string[];
+}
+
+export interface PreviewPageResult {
+  width: number;
+  height: number;
+  format: string;
+  size: number;
+  layout: LayoutResult;
+  crop: string;
+  spread: boolean;
+  part: number;
+  parts_total: number;
+  data_url: string;
+}
+
+export interface PreviewSource {
+  name: string;
+  index: number;
+  size: [number, number];
+  data_url: string;
+}
+
+export type PreviewResult =
+  | { ok: true; source: PreviewSource; results: PreviewPageResult[] }
+  | { ok: false; error?: string };
+
+export interface MountedKindle {
+  type: string;
+  volume: string;
+  documents: string;
+  name: string;
+}
+
+export interface UsbKindle {
+  name: string;
+  vendor: string;
+  vid: number;
+  pid: number;
+  serial: string;
+}
+
+export interface DetectResult {
+  mounted: MountedKindle | null;
+  usb: UsbKindle[];
+  /** 兼容字段：与 usb 相同。 */
+  mtp: UsbKindle[];
+  any: boolean;
+  libmtp_available: boolean;
+}
+
+export interface ScanResult {
+  ok: boolean;
+  files?: string[];
+  count?: number;
+  skipped_dirs?: number;
+  error?: string;
+}
+
+export interface JobProgress {
+  stage: string;
+  pages_total: number;
+  pages_done: number;
+  pages_resumed: number;
+  eta: number;
+  message?: string;
+  elapsed?: number;
+}
+
+export interface ConversionResult {
+  ok: boolean;
+  cancelled?: boolean;
+  output?: string;
+  pages?: number;
+  resumed?: number;
+  size?: number;
+  meta?: unknown[];
+  progress?: JobProgress;
+}
+
+export interface TransferCopiedFile {
+  file: string;
+  size: number;
+}
+
+export interface TransferResult {
+  ok: boolean;
+  method?: string;
+  target?: string;
+  copied?: TransferCopiedFile[];
+  error?: string;
+}
+
+export interface QueueAddItem {
+  id: string;
+  name: string;
+  job: ConversionJob;
+  transfer: boolean;
+}
+
+export interface QueueState {
+  queued: { id: string; name: string }[];
+  running: { id: string; name: string } | null;
+}
+
+export interface PickFilesOptions {
+  folder?: boolean;
+  title?: string;
+}
+
+export interface PickOutputDirOptions {
+  title?: string;
+}
+
+export interface SettingsSaveResult {
+  ok: boolean;
+  error?: string;
+}
+
+/** 持久化到 userData/settings.json 的字段（language/theme 由渲染层校验）。 */
+export interface RendererSettings {
+  device: string;
+  customWidth: number;
+  customHeight: number;
+  format: OutputFormat;
+  outputDir: string;
+  rightToLeft: boolean;
+  fitMode: FitMode;
+  upscale: boolean;
+  marginPx: number;
+  spreadMode: SpreadMode;
+  cropMargins: boolean;
+  cropPageNumbers: boolean;
+  cropPower: number;
+  grayscale: boolean;
+  autocontrast: boolean;
+  autolevel: boolean;
+  gamma: number;
+  jpegQuality: number;
+  virtualPanels: VirtualPanelsMode;
+  autoTransfer: boolean;
+  view: PreviewView;
+  language: LanguageCode;
+  theme: ThemeName;
+}
+
+/** settings.json 读出的原始内容：language/theme 可能来自旧版本或被手工改坏。 */
+export interface StoredSettings
+  extends Omit<RendererSettings, 'language' | 'theme'> {
+  version: number;
+  language: string;
+  theme: string;
+}
+
+export interface SettingsLoadResult extends StoredSettings {
+  configFile?: string;
+}
+
+export type SettingsPatch = Partial<RendererSettings>;
+
+export interface SidecarProgressEvent {
+  event: 'progress';
+  job: string;
+  data: JobProgress;
+}
+
+export interface SidecarDoneEvent {
+  event: 'done';
+  job: string;
+  data: ConversionResult;
+}
+
+export interface SidecarErrorEvent {
+  event: 'error';
+  job: string;
+  data: { message: string; traceback?: string };
+}
+
+export interface TransferProgressData {
+  file?: string;
+  index?: number;
+  total?: number;
+  percent?: number;
+  sent?: number;
+  bytes?: number;
+}
+
+export interface SidecarTransferProgressEvent {
+  event: 'transfer-progress';
+  data: TransferProgressData;
+}
+
+export type SidecarEvent =
+  | SidecarProgressEvent
+  | SidecarDoneEvent
+  | SidecarErrorEvent
+  | SidecarTransferProgressEvent;
+
+export interface SidecarCommandMap {
+  devices: { args: undefined; result: { devices: DevicePreset[] } };
+  detect_kindle: { args: undefined; result: DetectResult };
+  probe: { args: { path: string }; result: ProbeResult };
+  scan: { args: { path: string }; result: ScanResult };
+  preview: {
+    args: { job: ConversionJob; page: number };
+    result: PreviewResult;
+  };
+}
+
+export type SidecarCommand = keyof SidecarCommandMap;
+
+export type SidecarCallArgs<C extends SidecarCommand> =
+  SidecarCommandMap[C]['args'] extends undefined
+    ? []
+    : [args: SidecarCommandMap[C]['args']];
+
+export interface KindleEventMap {
+  'sidecar-event': SidecarEvent;
+  'queue-item-start': { id: string };
+  'queue-item-done': { id: string; ok: boolean; data?: ConversionResult };
+  'queue-item-error': { id: string; message: string };
+  'transfer-progress': { id: string } & TransferProgressData;
+  'transfer-result': { id: string } & TransferResult;
+  'sidecar-exit': { code: number };
+  'sidecar-failed': { message: string };
+}
+
+/** preload 暴露的安全桥；只增加可选参数，不移除或改名已有方法。 */
+export interface KindleBridge {
+  call<C extends SidecarCommand>(
+    cmd: C,
+    ...args: SidecarCallArgs<C>
+  ): Promise<SidecarCommandMap[C]['result']>;
+  loadSettings(): Promise<SettingsLoadResult>;
+  saveSettings(partial: SettingsPatch): Promise<SettingsSaveResult>;
+  pickFiles(options?: PickFilesOptions): Promise<string[]>;
+  pickOutputDir(options?: PickOutputDirOptions): Promise<string | null>;
+  pickOutputFile(opts: { defaultName: string; format: string }): Promise<string | null>;
+  queueAdd(items: QueueAddItem[]): Promise<{ queued: number; running: string | null }>;
+  queueCancel(id: string): Promise<{ ok: boolean; error?: string }>;
+  queueClear(): Promise<{ ok: boolean }>;
+  queueState(): Promise<QueueState>;
+  openPath(target: string): Promise<{ ok: boolean }>;
+  openExternal(url: string): Promise<{ ok: boolean }>;
+  on<K extends keyof KindleEventMap>(
+    channel: K,
+    handler: (payload: KindleEventMap[K]) => void,
+  ): () => void;
+}

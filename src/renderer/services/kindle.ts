@@ -1,0 +1,71 @@
+// 对 window.kindle 的语义化封装，集中约束渲染层使用到的 IPC 命令与 channel 名。
+import { getKindleBridge } from '../api/kindle';
+import type {
+  ConversionJob,
+  DetectResult,
+  KindleEventMap,
+  PickFilesOptions,
+  PickOutputDirOptions,
+  PreviewResult,
+  ProbeResult,
+  QueueAddItem,
+  ScanResult,
+  SettingsLoadResult,
+  SettingsPatch,
+  SettingsSaveResult,
+} from '../types/kindle';
+
+export function fetchDevices(): Promise<{ devices: import('../types/kindle').DevicePreset[] }> {
+  return getKindleBridge().call('devices');
+}
+
+export function detectKindle(): Promise<DetectResult> {
+  return getKindleBridge().call('detect_kindle');
+}
+
+export function probeSource(path: string): Promise<ProbeResult> {
+  return getKindleBridge().call('probe', { path });
+}
+
+export function scanDirectory(path: string): Promise<ScanResult> {
+  return getKindleBridge().call('scan', { path });
+}
+
+export function requestPagePreview(job: ConversionJob, page: number): Promise<PreviewResult> {
+  return getKindleBridge().call('preview', { job, page });
+}
+
+export function loadSettings(): Promise<SettingsLoadResult> {
+  return getKindleBridge().loadSettings();
+}
+
+export function saveSettings(partial: SettingsPatch): Promise<SettingsSaveResult> {
+  return getKindleBridge().saveSettings(partial);
+}
+
+export function pickFiles(options?: PickFilesOptions): Promise<string[]> {
+  return getKindleBridge().pickFiles(options);
+}
+
+export function pickOutputDir(options?: PickOutputDirOptions): Promise<string | null> {
+  return getKindleBridge().pickOutputDir(options);
+}
+
+export function addQueueItems(items: QueueAddItem[]): Promise<{ queued: number; running: string | null }> {
+  return getKindleBridge().queueAdd(items);
+}
+
+export function cancelQueueItem(id: string): Promise<{ ok: boolean; error?: string }> {
+  return getKindleBridge().queueCancel(id);
+}
+
+export function clearQueueItems(): Promise<{ ok: boolean }> {
+  return getKindleBridge().queueClear();
+}
+
+export function subscribe<K extends keyof KindleEventMap>(
+  channel: K,
+  handler: (payload: KindleEventMap[K]) => void,
+): () => void {
+  return getKindleBridge().on(channel, handler);
+}

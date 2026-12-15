@@ -7,8 +7,9 @@
   "author": "",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
-    "start": "npm run build:helper && vite build && electron .",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "start": "npm run build:helper && npm run build && electron .",
     "electron:dev": "electron .",
     "build:helper": "./scripts/build-kindlemtp.sh",
     "build:sidecar": "cd sidecar && .venv/bin/python -m PyInstaller kindletool.spec --noconfirm --log-level WARN",
@@ -17,8 +18,13 @@
     "test:sidecar": "cd sidecar && .venv/bin/python -m pytest tests -q"
   },
   "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
+    "less": "^4.9.1",
+    "typescript": "^7.0.2",
     "vite": "^8.4.2"
   },
   "build": {
@@ -86,5 +92,11 @@
     },
     "compression": "maximum",
     "npmRebuild": false
+  },
+  "dependencies": {
+    "i18next": "^27.2.13",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-i18next": "^18.0.3"
   }
 }
