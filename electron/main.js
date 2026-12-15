@@ -53,6 +53,8 @@ const DEFAULT_SETTINGS = {
   virtualPanels: 'off',
   autoTransfer: true,
   view: 'split',
+  language: 'zh-CN',
+  theme: 'dark',
 };
 
 let settingsCache = null;
@@ -301,9 +303,9 @@ ipcMain.handle('pick-files', async (_event, options = {}) => {
   return result.canceled ? [] : result.filePaths;
 });
 
-ipcMain.handle('pick-output-dir', async () => {
+ipcMain.handle('pick-output-dir', async (_event, options = {}) => {
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: '选择输出目录',
+    title: options.title || '选择输出目录',
     properties: ['openDirectory', 'createDirectory'],
   });
   return result.canceled ? null : result.filePaths[0];

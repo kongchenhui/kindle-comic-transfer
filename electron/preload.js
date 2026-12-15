@@ -35,7 +35,7 @@ contextBridge.exposeInMainWorld('kindle', {
   loadSettings: () => ipcRenderer.invoke('settings-load'),
   saveSettings: (partial) => ipcRenderer.invoke('settings-save', partial),
   pickFiles: (options) => ipcRenderer.invoke('pick-files', options),
-  pickOutputDir: () => ipcRenderer.invoke('pick-output-dir'),
+  pickOutputDir: (options) => ipcRenderer.invoke('pick-output-dir', options),
   pickOutputFile: (opts) => ipcRenderer.invoke('pick-output-file', opts),
   queueAdd: (items) => ipcRenderer.invoke('queue-add', items),
   queueCancel: (id) => ipcRenderer.invoke('queue-cancel', id),
