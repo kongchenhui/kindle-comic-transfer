@@ -293,6 +293,10 @@ export interface KindleEventMap {
 
 /** preload 暴露的安全桥；只增加可选参数，不移除或改名已有方法。 */
 export interface KindleBridge {
+  /** 主进程在创建窗口时同步下发的主题偏好。 */
+  initialTheme: ThemeName;
+  /** 主进程已按「跟随系统」解析后的初始主题。 */
+  initialResolvedTheme: 'dark' | 'light';
   call<C extends SidecarCommand>(
     cmd: C,
     ...args: SidecarCallArgs<C>

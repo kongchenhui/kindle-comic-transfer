@@ -3,6 +3,25 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 const listeners = new Map();
 
+function argumentValue(name) {
+  const prefix = `--${name}=`;
+  const arg = process.argv.find((item) => item.startsWith(prefix));
+  return arg ? arg.slice(prefix.length) : '';
+}
+
+const themePreferences = ['dark', 'light', 'system'];
+const themePreferenceArg = argumentValue('initial-theme-preference');
+const resolvedThemeArg = argumentValue('initial-resolved-theme');
+const initialTheme = themePreferences.includes(themePreferenceArg)
+  ? themePreferenceArg
+  : 'dark';
+const initialResolvedTheme =
+  resolvedThemeArg === 'light' || resolvedThemeArg === 'dark'
+    ? resolvedThemeArg
+    : initialTheme === 'light'
+      ? 'light'
+      : 'dark';
+
 ipcRenderer.on('sidecar-event', (_event, msg) => {
   const handlers = listeners.get('sidecar-event') || [];
   for (const h of handlers) h(msg);
@@ -31,6 +50,9 @@ ipcRenderer.on('sidecar-failed', (_event, data) => {
 });
 
 contextBridge.exposeInMainWorld('kindle', {
+  // 主进程在创建窗口时同步下发的初始主题，页面首帧前即可使用。
+  initialTheme,
+  initialResolvedTheme,
   call: (cmd, args) => ipcRenderer.invoke('sidecar-call', { cmd, args }),
   loadSettings: () => ipcRenderer.invoke('settings-load'),
   saveSettings: (partial) => ipcRenderer.invoke('settings-save', partial),
