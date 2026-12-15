@@ -283,7 +283,15 @@ body {
 
 .input-with-btn {
   display: flex;
+  align-items: center;
   gap: var(--space-2);
+}
+
+/* 输入框 34px、按钮默认 36px / 小按钮 28px，并排时高度不齐；
+   并列控件统一按输入框高度对齐 */
+.input-with-btn > .input,
+.input-with-btn > .btn {
+  height: 34px;
 }
 
 .range {
