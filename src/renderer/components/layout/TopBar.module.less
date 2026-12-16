@@ -9,9 +9,20 @@
   flex-shrink: 0;
   -webkit-app-region: drag;
 
-  // 只有 macOS 使用隐藏标题栏，需要给交通灯留位；Windows/Linux 保留原生标题栏
+  // macOS 隐藏标题栏，需要给交通灯留位
   :global(html[data-platform='darwin']) & {
     padding-left: 84px;
+  }
+
+  // Windows/Linux 也用自绘顶栏 + 系统 overlay 控制按钮，按安全区避开按钮
+  // （Linux 的按钮位置可能左右不同，用 titlebar-area-x 兼容）。
+  :global(html[data-platform='win32']) &,
+  :global(html[data-platform='linux']) & {
+    padding-left: max(var(--space-4), env(titlebar-area-x, 0px));
+    padding-right: max(
+      var(--space-4),
+      calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))
+    );
   }
 
   button,

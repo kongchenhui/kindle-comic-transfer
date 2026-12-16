@@ -253,6 +253,7 @@ npm run dev         # 仅启动渲染层开发服务器
 - 启动时不闪烁：主进程创建窗口前同步读取 `settings.json` 的主题偏好，把解析后的
   `dark|light` 通过 `additionalArguments` 交给 preload；`src/index.html` 的内联脚本在首帧前
   写入 `<html data-theme>`，窗口 `backgroundColor` 也取同一主题的 `--color-background`。
+- Windows/Linux 隐藏原生标题栏，顶栏自绘并作为拖拽区域；窗口控制按钮通过 `titleBarOverlay` 叠在顶栏内并避开安全区，`electron/main.js` 的 `applyWindowTheme` 会在启动、切换主题和跟随系统变化时同步窗口底色与 overlay 颜色/前景色。Windows/Linux 菜单栏已移除（macOS 保留最小的应用/编辑/窗口菜单以维持快捷键）。
 - 语言和主题与原有设置一起保存在 `settings.json`（`language`、`theme` 字段），
   `electron/main.js` 的 `DEFAULT_SETTINGS` 白名单已扩展；旧配置文件缺少这两个字段时
   自动使用默认值。
