@@ -1,0 +1,8 @@
+# sidecar 开发、测试与打包依赖（本地与 CI 共用）
+pillow>=11
+pymupdf
+py7zr
+numpy
+pytest
+pytest-timeout
+pyinstaller
