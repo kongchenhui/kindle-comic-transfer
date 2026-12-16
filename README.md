@@ -39,7 +39,7 @@
 
 **传输** — USB 直连自动拷贝。2024 年前的机型直接挂载成卷；MTP 机型（2024+ 与 Scribe）使用随应用分发的传输组件：macOS / Linux 走 libmtp 封装，Windows 走系统 WPD（不需要安装 USB 驱动）。
 
-**跨平台** — 提供 Windows x64、macOS（Apple Silicon / Intel）、Linux x64 安装包。运行时自带 Python、7-Zip 与 MTP 组件，终端用户不需要安装 Python、Homebrew、libmtp、p7zip、unrar 等额外软件。
+**跨平台** — 提供 Windows x64、macOS（Apple Silicon）、Linux x64 安装包。运行时自带 Python、7-Zip 与 MTP 组件，终端用户不需要安装 Python、Homebrew、libmtp、p7zip、unrar 等额外软件。
 
 **批量队列** — 多本排队转换，支持断点续传（中断后重新开始会跳过已完成的页）。
 
@@ -65,9 +65,9 @@
 
 | 平台 | 安装包 | 说明 |
 |---|---|---|
-| Windows 10/11 x64 | NSIS 安装包 / zip | 传输走系统 WPD；安装包未签名，SmartScreen 会提示未知发布者 |
-| macOS 13+（Ventura，arm64 / x64） | DMG / zip | ad-hoc 签名，首次打开需右键「打开」或移除隔离属性；正式分发需要 Apple Developer ID 签名与公证 |
-| Linux x64 | AppImage / deb / tar.gz | MTP 首次使用需要安装随包 udev 规则（见下）；AppImage 需要系统有 libfuse2，没有的话用 deb / tar.gz；桌面环境需自带 GTK、NSS 等 Electron 运行库 |
+| Windows 10/11 x64 | NSIS 安装包 | 传输走系统 WPD；安装包未签名，SmartScreen 会提示未知发布者 |
+| macOS 13+（Ventura，Apple Silicon） | DMG | ad-hoc 签名，首次打开需右键「打开」或移除隔离属性；正式分发需要 Apple Developer ID 签名与公证。不提供 Intel（x64）安装包 |
+| Linux x64 | AppImage / deb | MTP 首次使用需要安装随包 udev 规则（见下）；AppImage 需要系统有 libfuse2，没有的话用 deb；桌面环境需自带 GTK、NSS 等 Electron 运行库 |
 
 Linux 上第一次向 MTP 机型传输前执行一次（传输失败时应用也会给出规则文件路径）：
 
@@ -124,21 +124,22 @@ env -u ELECTRON_RUN_AS_NODE npx electron .
 ## 打包
 
 ```bash
-npm run dist       # 当前平台：macOS → DMG/ZIP；Windows → NSIS/zip；Linux → AppImage/deb/tar.gz
+npm run dist       # 当前平台：macOS → DMG；Windows → NSIS；Linux → AppImage/deb
 npm run pack       # 当前平台只产出目录，便于调试
-npm run dist -- --arm64   # macOS 指定架构（arm64 / x64）
+npm run dist -- --arm64   # macOS 指定架构（CI 发布只构建 arm64）
 ```
 
-打包必须在目标平台上运行：sidecar 是各平台的 PyInstaller 可执行文件，MTP 助手分别编译，不能互相交叉产出。`.github/workflows/release.yml` 用矩阵构建全部四个产物：
+打包必须在目标平台上运行：sidecar 是各平台的 PyInstaller 可执行文件，MTP 助手分别编译，不能互相交叉产出。`.github/workflows/release.yml` 用矩阵构建全部三个平台产物：
 
 - macOS arm64（`macos-latest`）
-- macOS x64（`macos-15-intel`）
 - Windows x64（`windows-latest`）
 - Linux x64（`ubuntu-22.04`，为了兼容更老的 glibc）
 
 产物在 `release/`。`.github/workflows/pr.yml` 会在 Linux / macOS / Windows 上跑 sidecar 测试，并实际执行 7-Zip 下载、MTP 助手编译与 PyInstaller 打包。打包链路可以不等 tag：在 Actions 里手动运行 Release 工作流只会构建并上传 artifact，不会创建 Release。
 
 打包脚本固定使用 `electron-builder --publish never`，即使检出的是 tag 也不会触发 electron-builder 的隐式 GitHub 发布；各平台 job 只上传 artifact，最后由单独的 release job 统一创建 Release。流水线会缓存 Electron / electron-builder 下载、pip 依赖和自带的 7-Zip 压缩包，避免每次构建都重新下载。
+
+打包使用 `compression: normal`，并只产出各平台的主要安装包（DMG、NSIS、AppImage、deb），不再生成 zip / tar.gz 副本，以缩短 Release 构建时间。
 
 ### 关于签名
 
@@ -266,7 +267,7 @@ npm run dev         # 仅启动渲染层开发服务器
 - KFX：容器结构、实体表、符号表与官方工具链产物一致；写入 → 解析往返，图片字节与顺序不变
 - AZW3：按 KF8 读取器的逻辑重建文本，SKEL/CHNK 索引自洽，图片引用指向正确的记录；固定版式 EXTH 字段齐全
 - 管线：三种输出 × 六类设备；断点续传、取消、参数变更后重跑
-- 打包（macOS arm64）：`npm run pack` / `npm run dist` 产出签名后的 .app、DMG 与 ZIP；DMG 与 ZIP 里的 .app 均通过 `codesign --verify --deep --strict`；包内 sidecar 在模拟 Finder 的短 PATH 下能找到自带 7-Zip 与 MTP 助手
+- 打包（macOS arm64）：`npm run pack` / `npm run dist` 产出签名后的 .app 与 DMG；DMG 里的 .app 通过 `codesign --verify --deep --strict`；包内 sidecar 在模拟 Finder 的短 PATH 下能找到自带 7-Zip 与 MTP 助手
 - 自带 7-Zip 可读取 RAR 与 7z 压缩包
 - 依赖清理：卸载本机 Homebrew 的 libmtp、p7zip、libusb 后，打包后的 .app 仍能握手并用自带 7-Zip 读取 RAR；开发构建在缺少 libmtp 开发依赖时会复用已构建的 `kindlemtp`
 - 14327 项自动化测试全部通过
@@ -275,7 +276,6 @@ npm run dev         # 仅启动渲染层开发服务器
 
 - Windows：WPD 助手的编译与真机 MTP 传输（CI 会编译；本机没有 Windows 环境，尚未实机验证）
 - Linux：构建、AppImage/deb 产物与真机 MTP 传输；udev 规则对非 systemd 发行版的权限情况
-- macOS x64 构建
 - 虚拟面板在设备上的实际行为
 - 在别人机器上安装。ad-hoc 签名只对本机有效
 - 其他机型与固件版本（尤其是老款 USB 存储机型）

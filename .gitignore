@@ -7,6 +7,8 @@ sidecar/__pycache__/
 .pytest_cache/
 .*.work/
 .DS_Store
+.vscode/
+.idea/
 release/
 sidecar/build/
 sidecar/dist/

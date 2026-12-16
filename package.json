@@ -58,8 +58,7 @@
       "icon": "build/icon.icns",
       "category": "public.app-category.utilities",
       "target": [
-        "dmg",
-        "zip"
+        "dmg"
       ],
       "darkModeSupport": true,
       "hardenedRuntime": false,
@@ -86,7 +85,7 @@
         "height": 400
       }
     },
-    "compression": "maximum",
+    "compression": "normal",
     "npmRebuild": false,
     "afterPack": "scripts/after-pack.cjs",
     "win": {
@@ -94,12 +93,6 @@
       "target": [
         {
           "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "zip",
           "arch": [
             "x64"
           ]
@@ -123,12 +116,6 @@
         },
         {
           "target": "deb",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "tar.gz",
           "arch": [
             "x64"
           ]

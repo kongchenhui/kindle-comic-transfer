@@ -26,9 +26,6 @@ jobs:
           - os: macos-latest
             name: mac-arm64
             arch: arm64
-          - os: macos-15-intel
-            name: mac-x64
-            arch: x64
           - os: windows-latest
             name: win-x64
             arch: x64
@@ -114,7 +111,7 @@ jobs:
         run: brew install libmtp
 
       # build:helper / build:7zip / build:sidecar 均由 dist 脚本触发；
-      # electron-builder 按当前平台生成 dmg/zip、nsis/zip、AppImage/deb/tar.gz。
+      # electron-builder 按当前平台生成 dmg、nsis、AppImage/deb。
       # dist 固定使用 --publish never，避免 tag 触发的隐式发布；产物统一由下方
       # release job 创建 Release，避免矩阵 job 并发写同一个 Release。
       - name: 打包
@@ -131,11 +128,9 @@ jobs:
           if-no-files-found: error
           path: |
             release/*.dmg
-            release/*.zip
             release/*.exe
             release/*.AppImage
             release/*.deb
-            release/*.tar.gz
             release/*.blockmap
           retention-days: 7
 
@@ -178,9 +173,7 @@ jobs:
           generate_release_notes: ${{ steps.notes.outputs.body_path == '' }}
           files: |
             artifacts/*.dmg
-            artifacts/*.zip
             artifacts/*.exe
             artifacts/*.AppImage
             artifacts/*.deb
-            artifacts/*.tar.gz
           fail_on_unmatched_files: true
