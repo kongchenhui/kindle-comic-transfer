@@ -27,7 +27,6 @@ a = Analysis(
         "PIL.ImageOps",
         "PIL._imaging",
         "py7zr",
-        "rarfile",
         "numpy",
     ],
     hookspath=[],
@@ -51,7 +50,8 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,
-    # sidecar 走 stdin/stdout 的 JSON 行协议，不能有控制台窗口（Windows）
+    # sidecar 走 stdin/stdout 的 JSON 行协议，需要控制台子系统（Windows 上由
+    # Electron 用 windowsHide 隐藏窗口）。
     console=True,
     disable_windowed_traceback=False,
     argv_emulation=False,

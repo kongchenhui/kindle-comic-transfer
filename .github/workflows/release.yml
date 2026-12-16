@@ -1,0 +1,162 @@
+name: Release
+
+# 推送 v* tag 发布安装包；手动运行只构建并上传为 artifact，用于检查打包链路。
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: 构建 ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            name: mac-arm64
+            arch: arm64
+          - os: macos-15-intel
+            name: mac-x64
+            arch: x64
+          - os: windows-latest
+            name: win-x64
+            arch: x64
+          - os: ubuntu-22.04
+            name: linux-x64
+            arch: x64
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      # tag 和 package.json 的版本必须一致，否则宁可失败也不发出错误的版本。
+      - name: 校验 tag 与 package.json 版本一致
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          pkg="v$(node -p "require('./package.json').version")"
+          if [ "$pkg" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME 与 package.json 版本 $pkg 不一致"
+            exit 1
+          fi
+
+      - name: 安装依赖
+        run: npm ci
+
+      # 构建脚本优先使用 sidecar/.venv；在 runner 上创建一个干净的虚拟环境。
+      - name: 创建 sidecar 虚拟环境并安装依赖
+        run: |
+          python -m venv sidecar/.venv
+          if [ -f sidecar/.venv/Scripts/python.exe ]; then
+            py="sidecar/.venv/Scripts/python.exe"
+          else
+            py="sidecar/.venv/bin/python"
+          fi
+          "$py" -m pip install --upgrade pip
+          "$py" -m pip install "pillow>=11" pymupdf py7zr pytest pyinstaller
+
+      - name: 下载并准备 7-Zip
+        run: node scripts/build-7zip.mjs
+
+      - name: 运行 sidecar 测试
+        run: node scripts/test-sidecar.mjs
+
+      - name: 安装 MTP 构建依赖（Linux）
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libmtp-dev libusb-1.0-0-dev patchelf xz-utils fakeroot
+
+      - name: 安装 MTP 构建依赖（macOS）
+        if: runner.os == 'macOS'
+        run: brew install libmtp
+
+      # build:helper / build:7zip / build:sidecar 均由 dist 脚本触发；
+      # electron-builder 按当前平台生成 dmg/zip、nsis/zip、AppImage/deb/tar.gz。
+      - name: 打包
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist -- --${{ matrix.arch }}
+
+      - name: 列出产物
+        run: ls -lh release
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          if-no-files-found: error
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/*.exe
+            release/*.AppImage
+            release/*.deb
+            release/*.tar.gz
+            release/*.blockmap
+          retention-days: 7
+
+  release:
+    name: 创建 GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # 只有这个 job 需要写 Release；构建 job 保持只读。
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: '*'
+          path: artifacts
+          merge-multiple: true
+
+      # 有对应 tag 的说明文件就读它，没有就交给 GitHub 自动生成。
+      - name: 读取 Release 说明
+        id: notes
+        shell: bash
+        run: |
+          f="docs/release-notes/${GITHUB_REF_NAME}.md"
+          if [ -f "$f" ]; then
+            echo "body_path=$f" >> "$GITHUB_OUTPUT"
+            echo "使用 $f 作为 Release 说明"
+          else
+            echo "未找到 $f，回退为自动生成说明"
+          fi
+
+      - uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Kindle 漫画传输 ${{ github.ref_name }}
+          body_path: ${{ steps.notes.outputs.body_path }}
+          generate_release_notes: ${{ steps.notes.outputs.body_path == '' }}
+          files: |
+            artifacts/*.dmg
+            artifacts/*.zip
+            artifacts/*.exe
+            artifacts/*.AppImage
+            artifacts/*.deb
+            artifacts/*.tar.gz
+          fail_on_unmatched_files: true

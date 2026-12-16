@@ -10,6 +10,13 @@ function argumentValue(name) {
 }
 
 const themePreferences = ['dark', 'light', 'system'];
+const initialPlatformArg = argumentValue('initial-platform');
+const knownPlatforms = ['darwin', 'win32', 'linux'];
+const initialPlatform = knownPlatforms.includes(initialPlatformArg)
+  ? initialPlatformArg
+  : typeof process !== 'undefined' && process.platform
+    ? process.platform
+    : 'darwin';
 const themePreferenceArg = argumentValue('initial-theme-preference');
 const resolvedThemeArg = argumentValue('initial-resolved-theme');
 const initialTheme = themePreferences.includes(themePreferenceArg)
@@ -53,6 +60,7 @@ contextBridge.exposeInMainWorld('kindle', {
   // 主进程在创建窗口时同步下发的初始主题，页面首帧前即可使用。
   initialTheme,
   initialResolvedTheme,
+  initialPlatform,
   call: (cmd, args) => ipcRenderer.invoke('sidecar-call', { cmd, args }),
   loadSettings: () => ipcRenderer.invoke('settings-load'),
   saveSettings: (partial) => ipcRenderer.invoke('settings-save', partial),

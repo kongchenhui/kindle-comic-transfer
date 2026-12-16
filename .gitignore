@@ -13,3 +13,4 @@ sidecar/dist/
 decompiled_*/
 sidecar/bin/
 *.tmp
+sidecar/.cache/

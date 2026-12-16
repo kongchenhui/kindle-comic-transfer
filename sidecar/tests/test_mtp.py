@@ -14,9 +14,12 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 import main as sidecar_main
+from kindletool import tooling
 
 # ioreg -p IOUSB -w0 -l 的真实输出（截取 Kindle 节点）
 IOREG_WITH_KINDLE = """+-o Root  <class IORegistryEntry, id 0x100000100>
@@ -65,10 +68,14 @@ def spy(monkeypatch):
     responses: dict[str, tuple[int, str, str]] = {}
 
     def install(
-        mapping: dict[str, tuple[int, str, str]], helper: str | None = None
+        mapping: dict[str, tuple[int, str, str]],
+        helper: str | None = None,
+        platform: str = "darwin",
     ) -> list[list[str]]:
         responses.clear()
         responses.update(mapping)
+        # 大部分用例验证的是 macOS ioreg 路径；其他平台用显式参数覆盖
+        monkeypatch.setattr(sidecar_main, "CURRENT_PLATFORM", platform)
 
         def fake(cmd, timeout=60):
             calls.append(list(cmd))
@@ -87,6 +94,12 @@ def spy(monkeypatch):
         monkeypatch.setattr(sidecar_main, "_run", fake)
         monkeypatch.setattr(sidecar_main, "_run_streaming", fake_streaming)
         monkeypatch.setattr(sidecar_main, "_find_mounted_kindle", lambda: None)
+        # 不依赖机器上是否真的装了 libmtp 的命令行工具
+        monkeypatch.setattr(
+            sidecar_main.shutil,
+            "which",
+            lambda name: "/usr/bin/mtp-sendfile" if name == "mtp-sendfile" else None,
+        )
         # helper 默认不存在，测试按 mtp-sendfile 断言；需要时显式传 helper
         monkeypatch.setattr(sidecar_main, "_mtp_helper", lambda: helper)
         return calls
@@ -322,13 +335,16 @@ def test_transfer_prefers_helper_when_available(spy, tmp_path):
 
 
 def test_helper_is_found_in_dev_layout(tmp_path, monkeypatch):
-    """开发布局：sidecar/bin/kindlemtp 会被找到。"""
-    fake = tmp_path / "bin" / "kindlemtp"
+    """开发布局：sidecar/bin/kindlemtp(.exe) 会被找到。"""
+    name = "kindlemtp.exe" if os.name == "nt" else "kindlemtp"
+    fake = tmp_path / "bin" / name
     fake.parent.mkdir()
-    fake.write_text("#!/bin/sh\n")
-    fake.chmod(0o755)
+    fake.write_text("stub")
+    if os.name != "nt":
+        fake.chmod(0o755)
 
-    monkeypatch.setattr(sidecar_main, "__file__", str(tmp_path / "main.py"))
+    monkeypatch.setattr(tooling, "__file__", str(tmp_path / "kindletool" / "tooling.py"))
+    monkeypatch.delenv("KINDLEMTP_HELPER", raising=False)
     assert sidecar_main._mtp_helper() == str(fake)
 
 
@@ -357,3 +373,124 @@ def test_transfer_emits_progress_events(spy, tmp_path, monkeypatch):
     assert 100 in pcts
     # 事件里带文件名，便于界面显示
     assert any(e["data"].get("file") == "a.kfx" for e in events if e.get("event") == "transfer-progress")
+
+
+# --------------------------------------------------------------------------
+# 跨平台检测
+# --------------------------------------------------------------------------
+
+def _fake_sysfs(root, *, vid="1949", pid="9981", product="Kindle Paperwhite", serial="SERIAL0000000000"):
+    entry = root / "1-1"
+    entry.mkdir(parents=True)
+    (entry / "idVendor").write_text(vid)
+    (entry / "idProduct").write_text(pid)
+    (entry / "product").write_text(product)
+    (entry / "manufacturer").write_text("Amazon")
+    (entry / "serial").write_text(serial)
+    return entry
+
+
+def test_linux_usb_detection_reads_sysfs(spy, tmp_path, monkeypatch):
+    """Linux 只读 sysfs，不执行任何会打开 USB 的命令。"""
+    sysfs = tmp_path / "usb"
+    sysfs.mkdir()
+    _fake_sysfs(sysfs)
+    calls = spy({}, platform="linux")
+    monkeypatch.setattr(sidecar_main, "_SYSFS_USB", sysfs)
+
+    devices = sidecar_main._usb_kindles()
+    assert len(devices) == 1
+    assert devices[0]["name"] == "Kindle Paperwhite"
+    assert devices[0]["pid"] == 0x9981
+    assert calls == []
+
+
+def test_linux_usb_detection_ignores_non_amazon(spy, tmp_path, monkeypatch):
+    sysfs = tmp_path / "usb"
+    sysfs.mkdir()
+    _fake_sysfs(sysfs, vid="05ac", pid="12a8")
+    spy({}, platform="linux")
+    monkeypatch.setattr(sidecar_main, "_SYSFS_USB", sysfs)
+    assert sidecar_main._usb_kindles() == []
+
+
+def test_windows_usb_detection_uses_wpd_helper(spy):
+    """Windows 通过自带 WPD 助手的 detect 命令枚举设备，不打开 MTP 会话。"""
+    calls = spy(
+        {"C:/bin/kindlemtp.exe": (0, "Kindle Paperwhite\tAmazon\t6473\t9981\tSERIAL0000000000\n", "")},
+        helper="C:/bin/kindlemtp.exe",
+        platform="win32",
+    )
+    devices = sidecar_main._usb_kindles()
+    assert devices == [
+        {
+            "name": "Kindle Paperwhite",
+            "vendor": "Amazon",
+            "vid": 6473,
+            "pid": 9981,
+            "serial": "SERIAL0000000000",
+        }
+    ]
+    assert calls == [["C:/bin/kindlemtp.exe", "detect"]]
+
+
+def test_windows_transfer_uses_wpd_helper_without_mtp_sendfile(spy, tmp_path, monkeypatch):
+    book = tmp_path / "a.kfx"
+    book.write_bytes(b"x" * 10)
+    # 即使机器上恰好有 mtp-sendfile，Windows 也不能走 libmtp 路径
+    monkeypatch.setattr(sidecar_main.shutil, "which", lambda name: "/usr/bin/mtp-sendfile")
+    calls = spy(
+        {"C:/bin/kindlemtp.exe": (0, "New file ID: 7\n", "")},
+        helper="C:/bin/kindlemtp.exe",
+        platform="win32",
+    )
+    monkeypatch.setattr(sidecar_main, "_usb_kindles", lambda: [{"name": "Kindle"}])
+
+    result = sidecar_main.cmd_transfer({"files": [str(book)]})
+    assert result["ok"], result
+    assert result["method"] == "mtp"
+    send = [c for c in calls if c[:2] == ["C:/bin/kindlemtp.exe", "send"]][0]
+    assert send == ["C:/bin/kindlemtp.exe", "send", str(book), "/documents"]
+    assert not any(c[0] == "mtp-sendfile" for c in calls)
+
+
+def test_windows_without_helper_reports_missing_component(spy, tmp_path, monkeypatch):
+    book = tmp_path / "a.kfx"
+    book.write_bytes(b"x")
+    monkeypatch.setattr(sidecar_main.shutil, "which", lambda name: "/usr/bin/mtp-sendfile")
+    spy({}, helper=None, platform="win32")
+
+    result = sidecar_main.cmd_transfer({"files": [str(book)]})
+    assert not result["ok"]
+    assert "MTP" in result["error"]
+    assert "brew" not in result["error"]
+
+
+def test_linux_falls_back_to_mtp_sendfile(spy, tmp_path, monkeypatch):
+    book = tmp_path / "a.kfx"
+    book.write_bytes(b"x")
+    calls = spy(
+        {"mtp-sendfile": (0, SENDFILE_OK, "")},
+        helper=None,
+        platform="linux",
+    )
+    monkeypatch.setattr(sidecar_main.shutil, "which", lambda name: "/usr/bin/mtp-sendfile")
+    monkeypatch.setattr(sidecar_main, "_usb_kindles", lambda: [{"name": "Kindle"}])
+
+    result = sidecar_main.cmd_transfer({"files": [str(book)]})
+    assert result["ok"], result
+    assert [c[0] for c in calls].count("mtp-sendfile") == 1
+
+
+def test_mounted_kindle_volume_markers(tmp_path):
+    vol = tmp_path / "KINDLE"
+    vol.mkdir()
+    (vol / "documents").mkdir()
+    (vol / "system").mkdir()
+    found = sidecar_main._kindle_volume(vol)
+    assert found and found["documents"] == str(vol / "documents")
+
+    other = tmp_path / "disk"
+    other.mkdir()
+    (other / "documents").mkdir()
+    assert sidecar_main._kindle_volume(other) is None

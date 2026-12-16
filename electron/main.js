@@ -144,7 +144,14 @@ function sidecarPath() {
     );
     return { binary, args: [] };
   }
-  const python = path.join(__dirname, '..', 'sidecar', '.venv', 'bin', 'python');
+  const python = path.join(
+    __dirname,
+    '..',
+    'sidecar',
+    '.venv',
+    process.platform === 'win32' ? 'Scripts' : 'bin',
+    process.platform === 'win32' ? 'python.exe' : 'python'
+  );
   const script = path.join(__dirname, '..', 'sidecar', 'main.py');
   return { binary: python, args: [script] };
 }
@@ -155,7 +162,14 @@ function startSidecar() {
   const { binary, args } = sidecarPath();
   sidecar = spawn(binary, args, {
     stdio: ['pipe', 'pipe', 'pipe'],
-    env: { ...process.env, PYTHONUNBUFFERED: '1' },
+    // Windows 下不要弹出控制台窗口（sidecar 需要 stdio 管道，不能编译成 GUI 程序）
+    windowsHide: true,
+    env: {
+      ...process.env,
+      PYTHONUNBUFFERED: '1',
+      PYTHONUTF8: '1',
+      PYTHONIOENCODING: 'utf-8',
+    },
   });
 
   sidecarReady = new Promise((resolve) => {
@@ -395,14 +409,20 @@ function createWindow() {
   const themePreference = normalizeThemePreference(loadSettings().theme);
   const resolvedTheme = resolveTheme(themePreference);
 
-  mainWindow = new BrowserWindow({
+  const windowOptions = {
     width: 1280,
     height: 860,
     minWidth: 1024,
     minHeight: 680,
     title: 'Kindle 漫画传输',
-    titleBarStyle: 'hiddenInset',
     backgroundColor: WINDOW_BACKGROUND[resolvedTheme],
+  };
+  if (process.platform === 'darwin') {
+    // 只有 macOS 使用隐藏标题栏 + 交通灯留白；其他平台保留原生标题栏
+    windowOptions.titleBarStyle = 'hiddenInset';
+  }
+  mainWindow = new BrowserWindow({
+    ...windowOptions,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -410,6 +430,7 @@ function createWindow() {
       additionalArguments: [
         `--initial-theme-preference=${themePreference}`,
         `--initial-resolved-theme=${resolvedTheme}`,
+        `--initial-platform=${process.platform}`,
       ],
     },
   });

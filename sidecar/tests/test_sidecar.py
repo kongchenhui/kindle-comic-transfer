@@ -80,6 +80,8 @@ def sidecar():
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         bufsize=1,
     )
     # 握手
@@ -204,10 +206,10 @@ def test_convert_async_error_event(sidecar, tmp_path):
             break
 
 
-def test_preview_command(sidecar, comic_cbz):
+def test_preview_command(sidecar, comic_cbz, tmp_path):
     job = {
         "input_path": str(comic_cbz),
-        "output_path": "/tmp/unused.kfx",
+        "output_path": str(tmp_path / "unused.kfx"),
         "output_format": "kfx",
         "device": "kpw6",
     }
@@ -221,10 +223,10 @@ def test_preview_command(sidecar, comic_cbz):
     assert L["offset"][0] == (L["canvas"][0] - L["content"][0]) // 2
 
 
-def test_preview_spread_page(sidecar, comic_cbz):
+def test_preview_spread_page(sidecar, comic_cbz, tmp_path):
     job = {
         "input_path": str(comic_cbz),
-        "output_path": "/tmp/unused.kfx",
+        "output_path": str(tmp_path / "unused.kfx"),
         "output_format": "kfx",
         "device": "kpw6",
     }
@@ -233,10 +235,10 @@ def test_preview_spread_page(sidecar, comic_cbz):
     assert len(msg["result"]["results"]) == 2
 
 
-def test_preview_out_of_range(sidecar, comic_cbz):
+def test_preview_out_of_range(sidecar, comic_cbz, tmp_path):
     job = {
         "input_path": str(comic_cbz),
-        "output_path": "/tmp/unused.kfx",
+        "output_path": str(tmp_path / "unused.kfx"),
         "output_format": "kfx",
         "device": "kpw6",
     }

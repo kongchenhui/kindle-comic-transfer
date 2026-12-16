@@ -297,6 +297,8 @@ export interface KindleBridge {
   initialTheme: ThemeName;
   /** 主进程已按「跟随系统」解析后的初始主题。 */
   initialResolvedTheme: 'dark' | 'light';
+  /** 运行平台：macOS 使用隐藏标题栏，其他平台保留原生标题栏。 */
+  initialPlatform: 'darwin' | 'win32' | 'linux';
   call<C extends SidecarCommand>(
     cmd: C,
     ...args: SidecarCallArgs<C>

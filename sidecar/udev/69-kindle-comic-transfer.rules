@@ -1,0 +1,12 @@
+# Amazon Kindle（USB VID 1949）设备访问权限。
+# 应用通过内置 libmtp 访问 MTP 机型；没有这条规则时普通用户打开 USB
+# 设备会得到 LIBUSB_ERROR_ACCESS。安装后重新插拔设备即可（只需一次）：
+#   sudo cp 69-kindle-comic-transfer.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+#
+# 默认只把设备授权给当前登录的桌面用户（systemd-logind 的 uaccess）。
+SUBSYSTEM=="usb", ATTR{idVendor}=="1949", ENV{DEVTYPE}=="usb_device", TAG+="uaccess"
+
+# 没有 uaccess 的发行版如果仍提示权限不足，可取消下一行注释。
+# （这样会给本机所有用户 USB 读写权限，按需使用）
+# SUBSYSTEM=="usb", ATTR{idVendor}=="1949", ENV{DEVTYPE}=="usb_device", MODE="0666"
