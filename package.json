@@ -31,6 +31,7 @@
   "build": {
     "appId": "com.kindletool.comictransfer",
     "productName": "Kindle 漫画传输",
+    "artifactName": "kindle-comic-transfer-${version}-${arch}.${ext}",
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -97,8 +98,7 @@
             "x64"
           ]
         }
-      ],
-      "artifactName": "${productName}-${version}-${arch}.${ext}"
+      ]
     },
     "nsis": {
       "oneClick": false,
@@ -125,8 +125,7 @@
       "executableName": "kindle-comic-transfer",
       "maintainer": "Kindle Comic Transfer <noreply@example.com>",
       "synopsis": "Kindle 漫画传输",
-      "description": "按 Kindle 机型分辨率适配漫画并转换、传输的桌面工具。",
-      "artifactName": "${productName}-${version}-${arch}.${ext}"
+      "description": "按 Kindle 机型分辨率适配漫画并转换、传输的桌面工具。"
     }
   },
   "dependencies": {
