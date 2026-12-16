@@ -10,9 +10,16 @@ import pytest
 from PIL import Image, ImageDraw, ImageFont
 
 FONT_CANDIDATES = [
+    # macOS
     "/System/Library/Fonts/Supplemental/Arial.ttf",
     "/System/Library/Fonts/Helvetica.ttc",
     "/Library/Fonts/Arial.ttf",
+    # Windows
+    "C:/Windows/Fonts/arial.ttf",
+    # Linux（大多来自 fonts-dejavu-core / fonts-liberation，GitHub runner 自带）
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
 ]
 
 

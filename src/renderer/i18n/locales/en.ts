@@ -25,7 +25,7 @@ const en: typeof zhCN = {
     connectedUsb: 'Connected: {{name}} (USB)',
     connectedMtp: 'Connected: {{count}} MTP devices',
     notDetected: 'No Kindle detected (connect with a cable and unlock the screen)',
-    notConnected: 'No device connected · MTP models require libmtp',
+    notConnected: 'No device connected · MTP transfer unavailable',
     detectFailed: 'Detection failed: {{message}}',
     transferInterrupted: 'Transfer interrupted. Unplug and reconnect the cable.',
     sidecarUnavailable: 'Background process did not start; conversion is unavailable',
@@ -62,7 +62,7 @@ const en: typeof zhCN = {
     customInfo: 'Custom resolution: portrait pixels, the shorter side is the width.',
     info: '{{width}}×{{height}} · {{ppi}} ppi',
     colorNote: 'Color e-ink screen; colors are preserved',
-    mtpNote: 'MTP: automatic transfer requires libmtp',
+    mtpNote: 'MTP: automatic transfer is built in',
     storageNote: 'USB storage: can copy automatically',
   },
   output: {

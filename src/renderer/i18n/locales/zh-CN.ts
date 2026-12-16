@@ -23,7 +23,7 @@ const zhCN = {
     connectedUsb: '已连接：{{name}}（USB）',
     connectedMtp: '已连接：MTP 设备 {{count}} 台',
     notDetected: '未检测到 Kindle（用数据线连接并解锁屏幕）',
-    notConnected: '未连接设备 · MTP 机型需安装 libmtp',
+    notConnected: '未连接设备 · MTP 传输组件不可用',
     detectFailed: '检测失败：{{message}}',
     transferInterrupted: '传输中断，请重新插拔数据线',
     sidecarUnavailable: '后台进程未启动，转换功能不可用',
@@ -60,7 +60,7 @@ const zhCN = {
     customInfo: '自定义分辨率：竖屏像素，短边为宽。',
     info: '{{width}}×{{height}} · {{ppi}} ppi',
     colorNote: '彩色墨水屏，保留彩色',
-    mtpNote: 'MTP：自动传输需要 libmtp',
+    mtpNote: 'MTP：内置组件自动传输',
     storageNote: 'USB 存储：可自动拷贝',
   },
   output: {

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import queue
 import re
 import shutil
@@ -24,23 +25,39 @@ from pathlib import Path
 # 让 kindletool 可被导入
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-# 从 Finder 启动的 .app 只有很短的 PATH（/usr/bin:/bin:/usr/sbin:/sbin），
-# 找不到 Homebrew 装在 /opt/homebrew/bin 的 7z 和 libmtp 工具。
-# 这里把常见的安装位置补进 PATH，命令查找与子进程都能用。
-_EXTRA_PATHS = (
-    "/opt/homebrew/bin",
-    "/opt/homebrew/sbin",
-    "/usr/local/bin",
-    "/usr/local/sbin",
-)
-_current_path = os.environ.get("PATH", "")
-_missing = [p for p in _EXTRA_PATHS if p not in _current_path.split(os.pathsep)]
-if _missing:
-    os.environ["PATH"] = os.pathsep.join([_current_path, *_missing]) if _current_path else os.pathsep.join(_missing)
+# 协议行统一用 UTF-8：Windows 上管道默认按本地代码页编码，中文会直接抛
+# UnicodeEncodeError（或解码成乱码）。
+for _stream in (sys.stdin, sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):  # pragma: no cover - 非 TextIOWrapper
+        pass
+
+# 测试可以改这个变量来模拟不同平台，逻辑不要直接读 sys.platform。
+CURRENT_PLATFORM = sys.platform
+
+# 从 Finder 启动的 .app 只有很短的 PATH（/usr/bin:/bin:/usr/sbin:/sbin）。
+# 自带工具不再依赖 Homebrew，但开发环境仍可能需要系统 7z/bsdtar 作后备。
+if os.name != "nt":
+    _EXTRA_PATHS = (
+        "/opt/homebrew/bin",
+        "/opt/homebrew/sbin",
+        "/usr/local/bin",
+        "/usr/local/sbin",
+    )
+    _current_path = os.environ.get("PATH", "")
+    _missing = [p for p in _EXTRA_PATHS if p not in _current_path.split(os.pathsep)]
+    if _missing:
+        os.environ["PATH"] = (
+            os.pathsep.join([_current_path, *_missing])
+            if _current_path
+            else os.pathsep.join(_missing)
+        )
 
 from kindletool.devices import list_devices  # noqa: E402
 from kindletool.pipeline import SUPPORTED_INPUTS, ConvertJob, Converter, work_dir_for  # noqa: E402
 from kindletool.readers import IMAGE_EXTS, probe  # noqa: E402
+from kindletool import tooling  # noqa: E402
 
 _write_lock = threading.Lock()
 _jobs: dict[str, Converter] = {}
@@ -75,13 +92,18 @@ def cmd_abilities(_args: dict) -> dict:
     tools = {}
     for name in ("7z", "unrar", "bsdtar", "mtp-sendfile"):
         tools[name] = shutil.which(name) or None
+    helper = _mtp_helper()
+    seven_zip = tooling.find_seven_zip()
     return {
         "python": sys.version.split()[0],
-        "platform": sys.platform,
+        "platform": CURRENT_PLATFORM,
+        "arch": platform.machine(),
         "tools": tools,
-        "mtp_helper": _mtp_helper(),
-        # 有自带 helper 时不再需要系统 mtp-sendfile
-        "mtp_available": _mtp_helper() is not None or tools["mtp-sendfile"] is not None,
+        "seven_zip": seven_zip,
+        "mtp_helper": helper,
+        # macOS/Linux 有自带 helper 或系统 mtp-sendfile；Windows 只认自带 WPD helper。
+        "mtp_available": helper is not None
+        or (CURRENT_PLATFORM != "win32" and tools["mtp-sendfile"] is not None),
     }
 
 
@@ -149,39 +171,159 @@ def cmd_scan(args: dict) -> dict:
 # USB / MTP 传输
 # --------------------------------------------------------------------------
 
-MOUNT_MARKERS = ("documents", "Documents", "kindle", "Kindle")
+# Kindle 挂载成磁盘时的特征：根目录有 documents，且带 Kindle 的系统文件/目录。
+_KINDLE_VOLUME_MARKERS = ("system", "system/fonts", "kindle_version.txt", "version.txt")
+
+
+def _kindle_volume(vol: Path) -> dict | None:
+    """检查一个挂载目录是不是 Kindle，是的话返回描述信息。"""
+    try:
+        if not vol.is_dir():
+            return None
+        docs = None
+        for name in ("documents", "Documents"):
+            candidate = vol / name
+            if candidate.is_dir():
+                docs = candidate
+                break
+        if docs is None:
+            return None
+        if not any((vol / marker).exists() for marker in _KINDLE_VOLUME_MARKERS):
+            return None
+        return {
+            "type": "mass-storage",
+            "volume": str(vol),
+            "documents": str(docs),
+            "name": vol.name or "Kindle",
+        }
+    except OSError:
+        return None
+
+
+def _find_mounted_kindle_macos() -> dict | None:
+    """macOS：扫描 /Volumes。"""
+    try:
+        volumes = list(Path("/Volumes").iterdir())
+    except OSError:
+        return None
+    for vol in volumes:
+        found = _kindle_volume(vol)
+        if found:
+            return found
+    return None
+
+
+def _find_mounted_kindle_linux() -> dict | None:
+    """Linux：扫描常见的自动挂载目录（/media、/run/media、/mnt）。"""
+    roots: list[Path] = []
+    try:
+        import getpass
+
+        user = getpass.getuser()
+    except Exception:  # noqa: BLE001
+        user = os.environ.get("USER", "")
+    if user:
+        roots.extend([Path("/media") / user, Path("/run/media") / user])
+    roots.extend([Path("/media"), Path("/run/media"), Path("/mnt")])
+
+    seen: set[str] = set()
+    for root in roots:
+        try:
+            children = sorted(root.iterdir())
+        except OSError:
+            continue
+        for child in children:
+            found = _kindle_volume(child)
+            if found:
+                return found
+            # /media、/run/media 下还可能是 <user>/<label> 两层
+            if root in (Path("/media"), Path("/run/media")):
+                try:
+                    grandchildren = sorted(child.iterdir())
+                except OSError:
+                    continue
+                for grandchild in grandchildren:
+                    if str(grandchild) in seen:
+                        continue
+                    seen.add(str(grandchild))
+                    found = _kindle_volume(grandchild)
+                    if found:
+                        return found
+    return None
+
+
+def _find_mounted_kindle_windows() -> dict | None:
+    """Windows：只扫描可移动盘符（Kindle 老机型显示为 U 盘）。"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        get_drives = kernel32.GetLogicalDrives
+        get_drives.restype = wintypes.DWORD
+        get_drive_type = kernel32.GetDriveTypeW
+        get_drive_type.argtypes = [wintypes.LPCWSTR]
+        get_drive_type.restype = wintypes.UINT
+        get_volume_info = kernel32.GetVolumeInformationW
+        get_volume_info.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.LPWSTR,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.POINTER(wintypes.DWORD),
+            wintypes.LPWSTR,
+            wintypes.DWORD,
+        ]
+        get_volume_info.restype = wintypes.BOOL
+    except (ImportError, AttributeError, OSError):
+        return None
+
+    mask = get_drives()
+    for index in range(26):
+        if not mask & (1 << index):
+            continue
+        root = f"{chr(ord('A') + index)}:\\"
+        if get_drive_type(root) != 2:  # DRIVE_REMOVABLE
+            continue
+        found = _kindle_volume(Path(root))
+        if not found:
+            continue
+        label = ctypes.create_unicode_buffer(256)
+        if get_volume_info(root, label, len(label), None, None, None, None, 0) and label.value:
+            found["name"] = label.value
+        return found
+    return None
 
 
 def _find_mounted_kindle() -> dict | None:
     """找挂载成卷的 Kindle（2024 年前的机型走 USB 大容量存储）。"""
-    volumes = Path("/Volumes")
-    if not volumes.exists():
-        return None
-    for vol in volumes.iterdir():
-        if not vol.is_dir():
-            continue
-        # 特征：有 documents 目录，且根目录有 Kindle 特有的文件
-        docs = None
-        for name in ("documents", "Documents"):
-            if (vol / name).is_dir():
-                docs = vol / name
-                break
-        if docs is None:
-            continue
-        markers = ("system", "system/fonts", "kindle_version.txt", "version.txt")
-        if any((vol / m).exists() for m in markers):
-            return {
-                "type": "mass-storage",
-                "volume": str(vol),
-                "documents": str(docs),
-                "name": vol.name,
-            }
+    if CURRENT_PLATFORM == "darwin":
+        return _find_mounted_kindle_macos()
+    if CURRENT_PLATFORM.startswith("linux"):
+        return _find_mounted_kindle_linux()
+    if CURRENT_PLATFORM == "win32":
+        return _find_mounted_kindle_windows()
     return None
+
+
+def _hidden_window_kwargs() -> dict:
+    """Windows 下不弹终端窗口；其他平台传空。"""
+    return tooling.hidden_window_kwargs()
 
 
 def _run(cmd: list[str], timeout: int = 60) -> tuple[int, str, str]:
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            stdin=subprocess.DEVNULL,
+            timeout=timeout,
+            **_hidden_window_kwargs(),
+        )
         return proc.returncode, proc.stdout, proc.stderr
     except FileNotFoundError:
         return 127, "", f"命令不存在: {cmd[0]}"
@@ -202,8 +344,12 @@ def _run_streaming(
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             bufsize=1,
+            **_hidden_window_kwargs(),
         )
     except FileNotFoundError:
         return 127, "", f"命令不存在: {cmd[0]}"
@@ -241,8 +387,11 @@ def _run_streaming(
 
 AMAZON_VENDOR_ID = 6473  # 0x1949
 
+# Linux 的 USB 设备信息目录；测试可替换为假的 sysfs 目录。
+_SYSFS_USB = Path("/sys/bus/usb/devices")
 
-def _usb_kindles() -> list[dict]:
+
+def _usb_kindles_macos() -> list[dict]:
     """被动检测 USB 总线上的 Kindle。
 
     用 ioreg 读 IORegistry，不打开 MTP 接口——这点很关键：mtp-detect 会
@@ -303,31 +452,125 @@ def _usb_kindles() -> list[dict]:
     return devices
 
 
+def _usb_kindles_linux() -> list[dict]:
+    """读 sysfs 检测 USB 总线上的 Kindle，不打开任何 USB 接口。"""
+    try:
+        entries = sorted(_SYSFS_USB.iterdir())
+    except OSError:
+        return []
+
+    devices: list[dict] = []
+    for entry in entries:
+        try:
+            vid = int((entry / "idVendor").read_text(encoding="ascii").strip(), 16)
+        except (OSError, ValueError):
+            continue
+        if vid != AMAZON_VENDOR_ID:
+            continue
+        try:
+            pid = int((entry / "idProduct").read_text(encoding="ascii").strip(), 16)
+        except (OSError, ValueError):
+            pid = 0
+
+        def read(name: str, default: str = "") -> str:
+            try:
+                return (entry / name).read_text(encoding="utf-8", errors="replace").strip() or default
+            except OSError:
+                return default
+
+        devices.append(
+            {
+                "name": read("product", "Kindle"),
+                "vendor": read("manufacturer", "Amazon"),
+                "vid": vid,
+                "pid": pid,
+                "serial": read("serial"),
+            }
+        )
+    return devices
+
+
+def _usb_kindles_windows() -> list[dict]:
+    """Windows：由自带 WPD 助手枚举系统 MTP 设备（只查设备列表，不打开会话）。
+
+    助手输出用制表符分隔：name、vendor、vid、pid、serial。
+    """
+    helper = _mtp_helper()
+    if not helper:
+        return []
+    code, out, err = _run([helper, "detect"], timeout=30)
+    if code != 0 or not out:
+        if err:
+            log(f"[detect] kindlemtp detect 失败: {err.strip()[:300]}")
+        return []
+
+    devices: list[dict] = []
+    for line in out.splitlines():
+        parts = line.rstrip("\r\n").split("\t")
+        if len(parts) < 5:
+            continue
+        name, vendor, vid_text, pid_text, serial = parts[:5]
+        try:
+            vid = int(vid_text)
+            pid = int(pid_text)
+        except ValueError:
+            continue
+        devices.append(
+            {
+                "name": name or "Kindle",
+                "vendor": vendor or "Amazon",
+                "vid": vid,
+                "pid": pid,
+                "serial": serial,
+            }
+        )
+    return devices
+
+
+def _usb_kindles() -> list[dict]:
+    """按当前平台被动检测 USB 总线上的 Kindle。"""
+    if CURRENT_PLATFORM == "darwin":
+        return _usb_kindles_macos()
+    if CURRENT_PLATFORM.startswith("linux"):
+        return _usb_kindles_linux()
+    if CURRENT_PLATFORM == "win32":
+        return _usb_kindles_windows()
+    return []
+
+
 def _mtp_helper() -> str | None:
     """本项目自带的 kindlemtp 程序，优先于系统的 mtp-sendfile。
 
-    它同样调 libmtp，但在打开设备前清掉 FORCE_RESET_ON_CLOSE —— libmtp 把
-    这个 PID 当成 Android 设备并带上该标志，关闭会话后会 libusb_reset_device，
-    Kindle 因此退出连接页面、从 USB 总线消失。清掉标志后关闭不再复位。
+    macOS/Linux：它调 libmtp，但在打开设备前清掉 FORCE_RESET_ON_CLOSE——
+    libmtp 把这个 PID 当成 Android 设备并带上该标志，关闭会话后会
+    libusb_reset_device，Kindle 因此退出连接页面、从 USB 总线消失。
+    Windows：它是基于系统 WPD 的实现，不需要 libusb 驱动（详见
+    sidecar/tools/kindlemtp_win.cpp）。
     """
-    candidates = []
-    env = os.environ.get("KINDLEMTP_HELPER")
-    if env:
-        candidates.append(Path(env))
-    # 开发时：sidecar/bin/kindlemtp；打包后：与 kindletool 同目录（extraResources）
-    candidates.append(Path(__file__).resolve().parent / "bin" / "kindlemtp")
-    candidates.append(Path(sys.executable).resolve().parent / "kindlemtp")
-    for c in candidates:
-        if c.is_file() and os.access(c, os.X_OK):
-            return str(c)
-    return None
+    return tooling.find_mtp_helper()
+
+
+UDEV_RULE_NAME = "69-kindle-comic-transfer.rules"
+
+
+def _udev_rule_path() -> Path:
+    """随应用附带的 udev 规则文件位置（Linux 设备权限用）。"""
+    candidates = [
+        Path(sys.executable).resolve().parent / "udev" / UDEV_RULE_NAME,
+        Path(__file__).resolve().parent / "udev" / UDEV_RULE_NAME,
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return candidates[0]
 
 
 def cmd_detect_kindle(_args: dict) -> dict:
     """检测连接的 Kindle。
 
-    只做被动检测（读 IORegistry、找挂载卷），不调用 mtp-detect——
-    后者会打开并关闭 MTP 设备，Kindle 会退出连接页面。
+    只做被动检测（macOS 读 IORegistry、Linux 读 sysfs、Windows 查 WPD
+    设备列表、找挂载卷），不打开 MTP 会话——打开再关闭会让 Kindle
+    退出连接页面。
     """
     mounted = _find_mounted_kindle()
     usb = _usb_kindles()
@@ -337,14 +580,25 @@ def cmd_detect_kindle(_args: dict) -> dict:
         # 兼容旧字段：界面读的是 mtp
         "mtp": usb,
         "any": bool(mounted or usb),
-        "libmtp_available": shutil.which("mtp-sendfile") is not None,
+        "libmtp_available": _mtp_transport_available(),
     }
+
+
+def _mtp_transport_available() -> bool:
+    """是否有可用的 MTP 传输实现（自带助手优先，mac/linux 可退回系统工具）。"""
+    if _mtp_helper() is not None:
+        return True
+    if CURRENT_PLATFORM != "win32":
+        return shutil.which("mtp-sendfile") is not None
+    return False
 
 
 def cmd_transfer(args: dict) -> dict:
     """把文件传到 Kindle。
 
-    优先走挂载卷（直接拷贝）；否则用 mtp-sendfile。
+    优先走挂载卷（直接拷贝）；否则走 MTP：自带助手优先（macOS/Linux 是
+    libmtp 封装，Windows 是 WPD 实现），macOS/Linux 开发环境可退回系统
+    mtp-sendfile。
     """
     files = args["files"]
     destination = args.get("destination", "documents")
@@ -367,15 +621,17 @@ def cmd_transfer(args: dict) -> dict:
         return {"ok": True, "method": "mass-storage", "target": str(target), "copied": copied}
 
     helper = _mtp_helper()
-    if not helper and not shutil.which("mtp-sendfile"):
+    fallback = None if (helper or CURRENT_PLATFORM == "win32") else shutil.which("mtp-sendfile")
+    if not helper and not fallback:
         return {
             "ok": False,
-            "error": "没有检测到挂载的 Kindle，且系统未安装 libmtp。"
-                     "MTP 机型请先执行 brew install libmtp，或用亚马逊官方 USB File Manager 手动拷贝。",
+            "error": "没有检测到挂载的 Kindle，且内置 MTP 传输组件不可用。"
+                     "请重新安装应用；如果设备是 MTP 机型，也可以先用亚马逊官方 USB File Manager 手动拷贝。",
             "files": files,
         }
 
-    # 被动确认设备在总线上（ioreg 只读注册表，不碰 MTP 接口）。
+    # 被动确认设备在总线上（macOS 只读注册表、Linux 读 sysfs、Windows 查
+    # WPD 设备列表，都不打开 MTP 会话）。
     if not _usb_kindles():
         return {
             "ok": False,
@@ -401,7 +657,8 @@ def cmd_transfer(args: dict) -> dict:
         size_mb = src.stat().st_size / 1048576
 
         if helper:
-            # helper 内部会清掉 FORCE_RESET_ON_CLOSE，关闭会话后不复位 USB
+            # macOS/Linux helper 会清掉 FORCE_RESET_ON_CLOSE；Windows helper
+            # 走系统 WPD，不需要 libusb 驱动。
             command = [helper, "send", str(src), remote_folder]
         else:
             # 系统 mtp-sendfile 会在退出时复位 USB，Kindle 会退出连接页面
@@ -443,6 +700,17 @@ def cmd_transfer(args: dict) -> dict:
                     " Kindle 的 MTP 会话被中断了——请拔掉数据线重新插上，"
                     "确认屏幕上出现传输页面后再试；传输期间不要用其他工具"
                     "（如亚马逊官方 USB Manager）访问设备。"
+                )
+            elif CURRENT_PLATFORM.startswith("linux") and any(
+                token in combined.lower()
+                for token in ("permission denied", "access denied", "libusb_error_access")
+            ):
+                rule = _udev_rule_path()
+                hint = (
+                    " 当前用户没有访问该 USB 设备的权限。安装随应用附带的 udev 规则后"
+                    "重新插拔设备即可（只需一次）：\n"
+                    f"sudo cp \"{rule}\" /etc/udev/rules.d/ && "
+                    "sudo udevadm control --reload-rules && sudo udevadm trigger"
                 )
             elif "LIBMTP_ERROR_" in combined or "error" in combined.lower():
                 hint = " 详见应用日志里的 [transfer] 行。"

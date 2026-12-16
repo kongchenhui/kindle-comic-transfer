@@ -64,6 +64,21 @@ def test_read_cbz_skips_non_images(tmp_path):
     assert [p.name for p in src.pages] == ["001.jpg", "002.png"]
 
 
+def test_read_cb7(tmp_path):
+    """CB7 用内置 py7zr 读取，不依赖系统安装 7z。"""
+    import py7zr
+
+    page = tmp_path / "001.jpg"
+    page.write_bytes(page_bytes(make_page(400, 600)))
+    cb7 = tmp_path / "book.cb7"
+    with py7zr.SevenZipFile(cb7, "w") as archive:
+        archive.write(page, "001.jpg")
+
+    src = open_source(str(cb7))
+    assert src.page_count == 1
+    assert src.pages[0].name == "001.jpg"
+
+
 def test_read_comicinfo(tmp_path):
     cbz = tmp_path / "meta.cbz"
     with zipfile.ZipFile(cbz, "w") as z:
@@ -253,3 +268,61 @@ def test_pdf_png_pages(tmp_path):
     write_pdf(pages, str(out), PdfOptions(device_w=600, device_h=800))
     with pymupdf.open(out) as doc:
         assert doc.page_count == 1
+
+
+def test_is_page_member_filters_metadata():
+    from kindletool.readers import is_page_member
+
+    assert is_page_member("dir/001.jpg")
+    assert is_page_member("001.PNG")
+    assert not is_page_member("__MACOSX/._001.jpg")
+    assert not is_page_member(".hidden.jpg")
+    assert not is_page_member("dir/notes.txt")
+    assert not is_page_member("dir/.hidden/001.jpg")
+
+
+def test_read_rar_fixture():
+    """真实 RAR5 样本（两个 JPG）。打包后由自带 7-Zip 解压。"""
+    import shutil
+
+    from kindletool import tooling
+
+    if tooling.find_seven_zip() is None and not (
+        shutil.which("unrar") or shutil.which("bsdtar")
+    ):
+        pytest.skip("环境中没有可用的 RAR 解压工具")
+
+    rar = Path(__file__).parent / "fixtures" / "sample.rar"
+    src = open_source(str(rar))
+    assert src.page_count == 2
+    assert [p.name for p in src.pages] == ["001.jpg", "002.jpg"]
+
+
+def test_extract_with_7z_skips_macos_metadata(tmp_path):
+    """自带 7-Zip 解压后同样过滤 __MACOSX/._* 与隐藏文件。"""
+    import py7zr
+
+    from kindletool import tooling
+    from kindletool.readers import _extract_with_7z
+
+    tool = tooling.find_seven_zip()
+    if tool is None:
+        pytest.skip("需要先构建自带 7-Zip（node scripts/build-7zip.mjs）")
+
+    src = tmp_path / "src"
+    src.mkdir()
+    page = src / "001.jpg"
+    page.write_bytes(page_bytes(make_page(400, 600)))
+    apple = tmp_path / "._001.jpg"
+    apple.write_bytes(b"resource fork")
+    hidden = tmp_path / ".hidden.jpg"
+    hidden.write_bytes(b"hidden")
+
+    archive_path = tmp_path / "book.cb7"
+    with py7zr.SevenZipFile(archive_path, "w") as archive:
+        archive.write(page, "001.jpg")
+        archive.write(apple, "__MACOSX/._001.jpg")
+        archive.write(hidden, ".hidden.jpg")
+
+    pages = _extract_with_7z(tool, str(archive_path))
+    assert [name for name, _ in pages] == ["001.jpg"]

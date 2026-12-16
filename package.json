@@ -9,13 +9,14 @@
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
-    "start": "npm run build:helper && npm run build && electron .",
+    "start": "npm run build:helper && npm run build:7zip && npm run build && electron .",
     "electron:dev": "electron .",
-    "build:helper": "./scripts/build-kindlemtp.sh",
-    "build:sidecar": "cd sidecar && .venv/bin/python -m PyInstaller kindletool.spec --noconfirm --log-level WARN",
-    "pack": "npm run build && npm run build:helper && npm run build:sidecar && electron-builder --mac --dir && ./scripts/sign-adhoc.sh \"release/mac-arm64/Kindle 漫画传输.app\"",
-    "dist": "npm run build && npm run build:helper && npm run build:sidecar && electron-builder --mac && ./scripts/sign-adhoc.sh \"release/mac-arm64/Kindle 漫画传输.app\"",
-    "test:sidecar": "cd sidecar && .venv/bin/python -m pytest tests -q"
+    "build:helper": "node scripts/build-helper.mjs",
+    "build:7zip": "node scripts/build-7zip.mjs",
+    "build:sidecar": "node scripts/build-sidecar.mjs",
+    "pack": "npm run build && npm run build:helper && npm run build:7zip && npm run build:sidecar && electron-builder --dir",
+    "dist": "npm run build && npm run build:helper && npm run build:7zip && npm run build:sidecar && electron-builder",
+    "test:sidecar": "node scripts/test-sidecar.mjs"
   },
   "devDependencies": {
     "@types/react": "^19.3.4",
@@ -41,35 +42,30 @@
     ],
     "extraResources": [
       {
-        "from": "sidecar/dist/kindletool",
-        "to": "sidecar/kindletool"
+        "from": "sidecar/dist",
+        "to": "sidecar"
       },
       {
-        "from": "sidecar/bin/kindlemtp",
-        "to": "sidecar/kindlemtp"
+        "from": "sidecar/bin",
+        "to": "sidecar"
+      },
+      {
+        "from": "sidecar/udev",
+        "to": "sidecar/udev"
       }
     ],
     "mac": {
       "icon": "build/icon.icns",
       "category": "public.app-category.utilities",
       "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "arm64"
-          ]
-        },
-        {
-          "target": "zip",
-          "arch": [
-            "arm64"
-          ]
-        }
+        "dmg",
+        "zip"
       ],
       "darkModeSupport": true,
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
-      "identity": null
+      "identity": null,
+      "minimumSystemVersion": "13.0"
     },
     "dmg": {
       "title": "Kindle 漫画传输 ${version}",
@@ -91,7 +87,60 @@
       }
     },
     "compression": "maximum",
-    "npmRebuild": false
+    "npmRebuild": false,
+    "afterPack": "scripts/after-pack.cjs",
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "Kindle 漫画传输"
+    },
+    "linux": {
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "tar.gz",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "Utility",
+      "executableName": "kindle-comic-transfer",
+      "maintainer": "Kindle Comic Transfer <noreply@example.com>",
+      "synopsis": "Kindle 漫画传输",
+      "description": "按 Kindle 机型分辨率适配漫画并转换、传输的桌面工具。",
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    }
   },
   "dependencies": {
     "i18next": "^27.2.13",

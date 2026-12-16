@@ -9,7 +9,7 @@ from PIL import Image
 
 from kindletool.crop import CropOptions, compute_crop, detect_background
 
-from .conftest import make_page
+from .conftest import _font, make_page
 
 
 def test_detects_white_background():
@@ -49,15 +49,11 @@ def test_removes_page_number():
 def test_does_not_crop_number_inside_panel():
     """画面内部的数字不是页码，不能裁。"""
     image = Image.new("L", (1200, 1700), 255)
-    from PIL import ImageDraw, ImageFont
+    from PIL import ImageDraw
 
     draw = ImageDraw.Draw(image)
     draw.rectangle([100, 100, 1100, 1620], outline=0, width=8)
-    try:
-        font = ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial.ttf", 34)
-    except OSError:
-        font = None
-    draw.text((560, 1560), "42", fill=0, font=font)
+    draw.text((560, 1560), "42", fill=0, font=_font())
 
     result = compute_crop(image, CropOptions())
     assert not result.page_number_removed

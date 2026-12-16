@@ -7,14 +7,18 @@ from __future__ import annotations
 
 import io
 import os
+import posixpath
 import re
 import shutil
 import subprocess
+import tempfile
 import zipfile
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from PIL import Image
+
+from .. import tooling
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".avif", ".tiff", ".tif", ".jxl"}
 ARCHIVE_EXTS = {".cbz", ".zip", ".cbr", ".rar", ".cb7", ".7z"}
@@ -61,6 +65,22 @@ class SourceError(Exception):
     pass
 
 
+def is_page_member(name: str) -> bool:
+    """压缩包里的路径是不是漫画页。
+
+    过滤隐藏文件、macOS 的 __MACOSX/._* 资源分叉，目录分隔符统一按 / 处理
+    （Windows 上构造 ZIP 成员名时必须用 /，否则读不到）。
+    """
+    path = PurePosixPath(name.replace("\\", "/"))
+    if path.suffix.lower() not in IMAGE_EXTS:
+        return False
+    if "__MACOSX" in path.parts:
+        return False
+    if any(part.startswith(".") for part in path.parts):
+        return False
+    return True
+
+
 # --------------------------------------------------------------------------
 # 压缩包
 # --------------------------------------------------------------------------
@@ -69,11 +89,7 @@ def _read_zip(path: str) -> list[tuple[str, bytes]]:
     out = []
     with zipfile.ZipFile(path) as z:
         for info in z.infolist():
-            if info.is_dir():
-                continue
-            if Path(info.filename).suffix.lower() not in IMAGE_EXTS:
-                continue
-            if info.filename.startswith("__MACOSX") or Path(info.filename).name.startswith("."):
+            if info.is_dir() or not is_page_member(info.filename):
                 continue
             out.append((info.filename, z.read(info)))
     return out
@@ -81,7 +97,13 @@ def _read_zip(path: str) -> list[tuple[str, bytes]]:
 
 def _run_extract(cmd: list[str]) -> bytes:
     try:
-        proc = subprocess.run(cmd, capture_output=True, timeout=600)
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            timeout=600,
+            stdin=subprocess.DEVNULL,
+            **tooling.hidden_window_kwargs(),
+        )
     except FileNotFoundError:
         raise SourceError(f"缺少解压工具: {cmd[0]}") from None
     except subprocess.TimeoutExpired:
@@ -91,35 +113,79 @@ def _run_extract(cmd: list[str]) -> bytes:
     return proc.stdout
 
 
+def _extract_with_7z(tool: str, path: str) -> list[tuple[str, bytes]]:
+    """用 7-Zip 一次性解压到临时目录，再收集图片。
+
+    RAR4/5 与 7z 都支持。不能逐页用 `7z e -so`：每页都重新打开一次压缩包，
+    几百页时会非常慢。
+    """
+    with tempfile.TemporaryDirectory(prefix="kindle-extract-") as tmp:
+        try:
+            proc = subprocess.run(
+                [tool, "x", "-y", "-bd", f"-o{tmp}", "--", path],
+                capture_output=True,
+                timeout=900,
+                stdin=subprocess.DEVNULL,
+                **tooling.hidden_window_kwargs(),
+            )
+        except FileNotFoundError:
+            raise SourceError(f"缺少解压工具: {tool}") from None
+        except subprocess.TimeoutExpired:
+            raise SourceError(f"解压超时: {os.path.basename(tool)}") from None
+        # 7-Zip 用 1 表示「有非致命警告」，文件通常已经解出来了
+        if proc.returncode not in (0, 1):
+            detail = (proc.stderr or proc.stdout).decode("utf-8", "replace").strip()
+            raise SourceError(f"{os.path.basename(tool)} 解压失败: {detail[:200]}")
+        out: list[tuple[str, bytes]] = []
+        for file in sorted(Path(tmp).rglob("*")):
+            if not file.is_file():
+                continue
+            name = file.relative_to(tmp).as_posix()
+            if is_page_member(name):
+                out.append((name, file.read_bytes()))
+        if not out:
+            raise SourceError(f"压缩包里没有图片: {path}")
+        return out
+
+
 def _read_rar(path: str) -> list[tuple[str, bytes]]:
-    """RAR 需要外部工具：unrar / 7z / bsdtar。"""
-    names: list[str] = []
+    """RAR 读取：优先用随应用分发的 7-Zip，开发环境退回系统工具。"""
+    tool = tooling.find_seven_zip()
+    if tool:
+        return _extract_with_7z(tool, path)
+
     if shutil.which("unrar"):
         proc = subprocess.run(
-            ["unrar", "lb", path], capture_output=True, text=True, timeout=300
+            ["unrar", "lb", path], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=300,
+            stdin=subprocess.DEVNULL, **tooling.hidden_window_kwargs(),
         )
         if proc.returncode == 0:
             names = [n for n in proc.stdout.splitlines() if n.strip()]
             out = []
             for n in names:
-                if Path(n).suffix.lower() not in IMAGE_EXTS:
+                if not is_page_member(n):
                     continue
                 data = _run_extract(["unrar", "p", "-inul", path, n])
                 out.append((n, data))
             return out
-    for tool, args in (
+    for tool_name, args in (
         ("7z", ["7z", "l", "-slt", path]),
         ("bsdtar", ["bsdtar", "-tf", path]),
     ):
-        if not shutil.which(tool):
+        if not shutil.which(tool_name):
             continue
         try:
-            proc = subprocess.run(args, capture_output=True, text=True, timeout=300)
+            proc = subprocess.run(
+                args, capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=300,
+                stdin=subprocess.DEVNULL, **tooling.hidden_window_kwargs(),
+            )
         except subprocess.TimeoutExpired:
             continue
         if proc.returncode != 0:
             continue
-        if tool == "7z":
+        if tool_name == "7z":
             names = [
                 line[5:].strip()
                 for line in proc.stdout.splitlines()
@@ -127,47 +193,65 @@ def _read_rar(path: str) -> list[tuple[str, bytes]]:
             ]
         else:
             names = [n.strip() for n in proc.stdout.splitlines() if n.strip()]
-        names = [n for n in names if Path(n).suffix.lower() in IMAGE_EXTS]
+        names = [n for n in names if is_page_member(n)]
         out = []
         for n in names:
-            if tool == "7z":
+            if tool_name == "7z":
                 data = _run_extract(["7z", "e", "-so", path, n])
             else:
                 data = _run_extract(["bsdtar", "-xOf", path, n])
             out.append((n, data))
         if out:
             return out
-    raise SourceError("读取 RAR 需要安装 unrar、7z 或使用 bsdtar 的系统")
+    raise SourceError("读取 RAR 需要 7-Zip、unrar 或 bsdtar（应用应自带 7-Zip）")
 
 
 def _read_7z(path: str) -> list[tuple[str, bytes]]:
+    """CB7/7z 读取：内置 py7zr 优先，必要时用自带 7-Zip。"""
     try:
         import py7zr
 
         with py7zr.SevenZipFile(path, "r") as z:
             extracted = z.readall()
-        return [
+        pages = [
             (name, bio.read())
             for name, bio in extracted.items()
-            if Path(name).suffix.lower() in IMAGE_EXTS
+            if is_page_member(name)
         ]
+        if pages:
+            return pages
     except ImportError:
         pass
-    for tool in ("7z", "bsdtar"):
-        if not shutil.which(tool):
+    except Exception:  # noqa: BLE001 - 加密/损坏等交给 7-Zip 再试一次
+        pass
+
+    tool = tooling.find_seven_zip()
+    if tool:
+        return _extract_with_7z(tool, path)
+
+    for tool_name in ("7z", "bsdtar"):
+        if not shutil.which(tool_name):
             continue
-        if tool == "7z":
-            proc = subprocess.run(["7z", "l", "-slt", path], capture_output=True, text=True, timeout=300)
+        if tool_name == "7z":
+            proc = subprocess.run(
+                ["7z", "l", "-slt", path], capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=300,
+                stdin=subprocess.DEVNULL, **tooling.hidden_window_kwargs(),
+            )
             names = [
                 line[5:].strip() for line in proc.stdout.splitlines() if line.startswith("Path = ")
             ]
-            names = [n for n in names if Path(n).suffix.lower() in IMAGE_EXTS]
+            names = [n for n in names if is_page_member(n)]
             return [(n, _run_extract(["7z", "e", "-so", path, n])) for n in names]
-        proc = subprocess.run(["bsdtar", "-tf", path], capture_output=True, text=True, timeout=300)
+        proc = subprocess.run(
+            ["bsdtar", "-tf", path], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=300,
+            stdin=subprocess.DEVNULL, **tooling.hidden_window_kwargs(),
+        )
         names = [n.strip() for n in proc.stdout.splitlines() if n.strip()]
-        names = [n for n in names if Path(n).suffix.lower() in IMAGE_EXTS]
+        names = [n for n in names if is_page_member(n)]
         return [(n, _run_extract(["bsdtar", "-xOf", path, n])) for n in names]
-    raise SourceError("读取 7z 需要 py7zr、7z 或 bsdtar")
+    raise SourceError("读取 7z 需要 7-Zip 或 py7zr")
 
 
 # --------------------------------------------------------------------------
@@ -230,7 +314,7 @@ def _read_epub(path: str) -> list[tuple[str, bytes]]:
         if rootfile is None:
             raise SourceError("EPUB 缺少 container.xml 的 rootfile")
         opf_path = rootfile.get("full-path")
-        opf_dir = str(Path(opf_path).parent)
+        opf_dir = posixpath.dirname(opf_path)
 
         opf = ET.fromstring(z.read(opf_path))
         manifest = {}
@@ -242,7 +326,7 @@ def _read_epub(path: str) -> list[tuple[str, bytes]]:
             if idref not in manifest:
                 continue
             href, _ = manifest[idref]
-            doc_path = str(Path(opf_dir) / href) if opf_dir != "." else href
+            doc_path = posixpath.join(opf_dir, href) if opf_dir else href
             try:
                 html = z.read(doc_path)
             except KeyError:
@@ -251,7 +335,7 @@ def _read_epub(path: str) -> list[tuple[str, bytes]]:
                 root = ET.fromstring(html)
             except ET.ParseError:
                 continue
-            base = str(Path(doc_path).parent)
+            base = posixpath.dirname(doc_path)
             for img in root.iter():
                 tag = img.tag.split("}")[-1].lower()
                 if tag != "img":
@@ -261,7 +345,7 @@ def _read_epub(path: str) -> list[tuple[str, bytes]]:
                     continue
                 if src.startswith("kindle:embed:"):
                     continue  # MOBI 内部引用，不是 EPUB
-                img_path = os.path.normpath(os.path.join(base, src))
+                img_path = posixpath.normpath(posixpath.join(base, src))
                 try:
                     data = z.read(img_path)
                 except KeyError:

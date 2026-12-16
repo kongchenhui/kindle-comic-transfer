@@ -12,6 +12,10 @@
       if (resolved === 'light' || resolved === 'dark') {
         document.documentElement.dataset.theme = resolved;
       }
+      var platform = window.kindle && window.kindle.initialPlatform;
+      if (platform) {
+        document.documentElement.dataset.platform = platform;
+      }
     })();
   </script>
 </head>
