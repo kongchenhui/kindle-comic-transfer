@@ -458,6 +458,9 @@ export function useKindleWorkspace(): Workspace {
   const setTheme = useCallback(
     (theme: ThemeName) => {
       updateForm({ theme }, true);
+      // 顶栏/标题栏由主进程绘制，立即持久化可让标题栏颜色和页面主题同时切换，
+      // 不必等整份表单的去抖保存（400ms）。
+      void kindle.saveSettings({ theme });
     },
     [updateForm],
   );

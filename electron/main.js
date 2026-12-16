@@ -1,5 +1,5 @@
 // Electron 主进程：管理 sidecar 生命周期、任务队列、文件对话框与配置持久化。
-const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, dialog, shell, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
@@ -37,6 +37,18 @@ const WINDOW_BACKGROUND = {
   light: '#f8fafc',
 };
 
+// 与 TopBar.module.less 的顶栏（--color-card）保持一致，并设置窗口控制按钮的
+// 前景色，让 Windows/Linux 的系统标题栏区域跟随主题。高度与顶栏一致。
+const TOPBAR_BACKGROUND = {
+  dark: '#111827',
+  light: '#ffffff',
+};
+const TOPBAR_SYMBOL = {
+  dark: '#f8fafc',
+  light: '#0f172a',
+};
+const TOPBAR_HEIGHT = 52;
+
 function normalizeThemePreference(value) {
   return typeof value === 'string' && THEME_PREFERENCES.has(value) ? value : 'dark';
 }
@@ -47,11 +59,21 @@ function resolveTheme(preference) {
     : preference;
 }
 
-function applyWindowBackground(preference) {
+function titleBarOverlayOptions(resolvedTheme) {
+  return {
+    color: TOPBAR_BACKGROUND[resolvedTheme],
+    symbolColor: TOPBAR_SYMBOL[resolvedTheme],
+    height: TOPBAR_HEIGHT,
+  };
+}
+
+function applyWindowTheme(preference) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  mainWindow.setBackgroundColor(
-    WINDOW_BACKGROUND[resolveTheme(normalizeThemePreference(preference))]
-  );
+  const resolved = resolveTheme(normalizeThemePreference(preference));
+  mainWindow.setBackgroundColor(WINDOW_BACKGROUND[resolved]);
+  if (process.platform !== 'darwin') {
+    mainWindow.setTitleBarOverlay(titleBarOverlayOptions(resolved));
+  }
 }
 
 // 需要记住的字段。设备型号与输出格式是最重要的——换设备才需要改，
@@ -328,7 +350,7 @@ ipcMain.handle('settings-load', async () => {
 ipcMain.handle('settings-save', async (_event, partial) => {
   const result = saveSettings(partial);
   if (result.ok && partial && typeof partial.theme === 'string') {
-    applyWindowBackground(partial.theme);
+    applyWindowTheme(partial.theme);
   }
   return result;
 });
@@ -418,8 +440,13 @@ function createWindow() {
     backgroundColor: WINDOW_BACKGROUND[resolvedTheme],
   };
   if (process.platform === 'darwin') {
-    // 只有 macOS 使用隐藏标题栏 + 交通灯留白；其他平台保留原生标题栏
+    // macOS 隐藏标题栏，保留交通灯按钮。
     windowOptions.titleBarStyle = 'hiddenInset';
+  } else {
+    // Windows/Linux 也隐藏原生标题栏，顶栏自绘；窗口控制按钮用 overlay
+    // 叠在顶栏右侧，颜色跟随主题（由 applyWindowTheme 更新）。
+    windowOptions.titleBarStyle = 'hidden';
+    windowOptions.titleBarOverlay = titleBarOverlayOptions(resolvedTheme);
   }
   mainWindow = new BrowserWindow({
     ...windowOptions,
@@ -442,10 +469,27 @@ function createWindow() {
   });
 }
 
+function setupApplicationMenu() {
+  if (process.platform !== 'darwin') {
+    // Windows/Linux 不需要菜单栏：顶栏已经有全部操作入口。
+    Menu.setApplicationMenu(null);
+    return;
+  }
+  // macOS 的菜单在系统顶栏；保留最小菜单，确保 Cmd+C/V、Cmd+Q 等快捷键可用。
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      { role: 'appMenu' },
+      { role: 'editMenu' },
+      { role: 'windowMenu' },
+    ])
+  );
+}
+
 app.whenReady().then(async () => {
-  // 系统主题变化时，仅「跟随系统」的窗口底色需要跟着更新。
+  setupApplicationMenu();
+  // 系统主题变化时，仅「跟随系统」的窗口底色/标题栏需要跟着更新。
   nativeTheme.on('updated', () => {
-    applyWindowBackground(loadSettings().theme);
+    applyWindowTheme(loadSettings().theme);
   });
   createWindow();
   try {
