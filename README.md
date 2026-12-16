@@ -89,7 +89,7 @@ npm install
 # sidecar（Python 3.12）
 python -m venv sidecar/.venv
 source sidecar/.venv/bin/activate          # Windows: sidecar\.venv\Scripts\activate
-pip install "pillow>=11" pymupdf py7zr pytest pyinstaller
+pip install -r sidecar/requirements-dev.txt
 ```
 
 各平台还需要构建期工具（只用于编译 MTP 助手或打包，不会被终端用户使用）：
@@ -137,6 +137,8 @@ npm run dist -- --arm64   # macOS 指定架构（arm64 / x64）
 - Linux x64（`ubuntu-22.04`，为了兼容更老的 glibc）
 
 产物在 `release/`。`.github/workflows/pr.yml` 会在 Linux / macOS / Windows 上跑 sidecar 测试，并实际执行 7-Zip 下载、MTP 助手编译与 PyInstaller 打包。打包链路可以不等 tag：在 Actions 里手动运行 Release 工作流只会构建并上传 artifact，不会创建 Release。
+
+打包脚本固定使用 `electron-builder --publish never`，即使检出的是 tag 也不会触发 electron-builder 的隐式 GitHub 发布；各平台 job 只上传 artifact，最后由单独的 release job 统一创建 Release。流水线会缓存 Electron / electron-builder 下载、pip 依赖和自带的 7-Zip 压缩包，避免每次构建都重新下载。
 
 ### 关于签名
 

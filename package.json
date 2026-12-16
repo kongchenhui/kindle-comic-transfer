@@ -15,7 +15,7 @@
     "build:7zip": "node scripts/build-7zip.mjs",
     "build:sidecar": "node scripts/build-sidecar.mjs",
     "pack": "npm run build && npm run build:helper && npm run build:7zip && npm run build:sidecar && electron-builder --dir",
-    "dist": "npm run build && npm run build:helper && npm run build:7zip && npm run build:sidecar && electron-builder",
+    "dist": "npm run build && npm run build:helper && npm run build:7zip && npm run build:sidecar && electron-builder --publish never",
     "test:sidecar": "node scripts/test-sidecar.mjs"
   },
   "devDependencies": {

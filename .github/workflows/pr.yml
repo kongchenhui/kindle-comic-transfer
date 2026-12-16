@@ -67,18 +67,29 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: sidecar/requirements-dev.txt
+
+      - name: 缓存自带 7-Zip 下载
+        uses: actions/cache@v6
+        with:
+          path: sidecar/.cache
+          key: ${{ runner.os }}-${{ matrix.name }}-7zip-${{ hashFiles('scripts/build-7zip.mjs') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ matrix.name }}-7zip-
 
       - name: 安装 sidecar 依赖
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "pillow>=11" pymupdf py7zr pytest pyinstaller
+          python -m pip install -r sidecar/requirements-dev.txt
 
       - name: 下载并准备 7-Zip
         run: node scripts/build-7zip.mjs
 
       - name: 运行 sidecar 测试
+        timeout-minutes: 15
         working-directory: sidecar
-        run: python -m pytest tests -q
+        run: python -m pytest tests -q --timeout=120
 
       - name: 安装 MTP 构建依赖（Linux）
         if: runner.os == 'Linux'

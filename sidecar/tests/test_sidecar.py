@@ -84,6 +84,9 @@ def sidecar():
         errors="replace",
         bufsize=1,
     )
+    # call() 等响应时可能先收到异步事件（progress/done/error）。不能直接丢弃，
+    # 否则事件先于响应到达时，后面的测试会永远等不到该事件。
+    proc.events = []
     # 握手
     ready = json.loads(proc.stdout.readline())
     assert ready["event"] == "ready"
@@ -103,6 +106,17 @@ def call(proc, cmd, args=None, req_id=1):
         if msg.get("id") == req_id:
             return msg
         # 事件，继续读
+        proc.events.append(msg)
+
+
+def next_message(proc):
+    """按到达顺序取下一条消息，优先取 call() 期间暂存的事件。"""
+    if proc.events:
+        return proc.events.pop(0)
+    line = proc.stdout.readline()
+    if not line:
+        raise RuntimeError("sidecar 意外退出")
+    return json.loads(line)
 
 
 def test_devices_command(sidecar):
@@ -170,10 +184,7 @@ def test_convert_async_emits_progress(sidecar, comic_cbz, tmp_path):
 
     stages = []
     while True:
-        line = sidecar.stdout.readline()
-        if not line:
-            raise RuntimeError("sidecar 意外退出")
-        event = json.loads(line)
+        event = next_message(sidecar)
         if event.get("event") == "progress":
             stages.append(event["data"]["stage"])
         elif event.get("event") == "done":
@@ -199,7 +210,7 @@ def test_convert_async_error_event(sidecar, tmp_path):
     }
     call(sidecar, "convert_async", {"id": "bad", "job": job})
     while True:
-        event = json.loads(sidecar.stdout.readline())
+        event = next_message(sidecar)
         if event.get("event") == "error":
             assert event["job"] == "bad"
             assert "message" in event["data"]
