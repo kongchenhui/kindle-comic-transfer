@@ -2,6 +2,8 @@
 import { getKindleBridge } from '../api/kindle';
 import type {
   ConversionJob,
+  DeviceDeleteResult,
+  DeviceLibraryResult,
   DetectResult,
   KindleEventMap,
   PickFilesOptions,
@@ -21,6 +23,18 @@ export function fetchDevices(): Promise<{ devices: import('../types/kindle').Dev
 
 export function detectKindle(): Promise<DetectResult> {
   return getKindleBridge().call('detect_kindle');
+}
+
+export function listDeviceBooks(): Promise<DeviceLibraryResult> {
+  return getKindleBridge().call('list_device_books');
+}
+
+export function deleteDeviceBooks(snapshot: string, ids: string[]): Promise<DeviceDeleteResult> {
+  return getKindleBridge().call('delete_device_books', { snapshot, ids });
+}
+
+export function openSettingsWindow(): Promise<{ ok: boolean }> {
+  return getKindleBridge().openSettings();
 }
 
 export function probeSource(path: string): Promise<ProbeResult> {

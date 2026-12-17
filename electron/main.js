@@ -6,6 +6,7 @@ const { spawn } = require('child_process');
 const readline = require('readline');
 
 let mainWindow = null;
+let settingsWindow = null;
 let sidecar = null;
 let sidecarReady = null;
 let requestSeq = 0;
@@ -29,6 +30,15 @@ const CONFIG_DIR = () =>
 const CONFIG_FILE = () => path.join(CONFIG_DIR(), 'settings.json');
 
 const THEME_PREFERENCES = new Set(['dark', 'light', 'system']);
+const LANGUAGE_PREFERENCES = new Set(['zh-CN', 'en']);
+const GLOBAL_SETTING_KEYS = new Set(['language', 'theme']);
+const CONVERSION_SETTING_KEYS = new Set([
+  'device', 'customWidth', 'customHeight', 'format', 'outputDir',
+  'rightToLeft', 'fitMode', 'upscale', 'marginPx', 'spreadMode',
+  'cropMargins', 'cropPageNumbers', 'cropPower', 'grayscale',
+  'autocontrast', 'autolevel', 'gamma', 'jpegQuality', 'virtualPanels',
+  'autoTransfer', 'view',
+]);
 
 // 与 styles/themes/*.less 里的 --color-background 保持一致，
 // 避免窗口显示到首帧渲染前露出另一种主题的底色。
@@ -53,6 +63,18 @@ function normalizeThemePreference(value) {
   return typeof value === 'string' && THEME_PREFERENCES.has(value) ? value : 'dark';
 }
 
+function normalizeLanguagePreference(value) {
+  return typeof value === 'string' && LANGUAGE_PREFERENCES.has(value) ? value : 'zh-CN';
+}
+
+function loadGlobalSettings() {
+  const settings = loadSettings();
+  return {
+    language: normalizeLanguagePreference(settings.language),
+    theme: normalizeThemePreference(settings.theme),
+  };
+}
+
 function resolveTheme(preference) {
   return preference === 'system'
     ? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light')
@@ -68,11 +90,22 @@ function titleBarOverlayOptions(resolvedTheme) {
 }
 
 function applyWindowTheme(preference) {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
   const resolved = resolveTheme(normalizeThemePreference(preference));
-  mainWindow.setBackgroundColor(WINDOW_BACKGROUND[resolved]);
-  if (process.platform !== 'darwin') {
-    mainWindow.setTitleBarOverlay(titleBarOverlayOptions(resolved));
+  for (const win of [mainWindow, settingsWindow]) {
+    if (!win || win.isDestroyed()) continue;
+    win.setBackgroundColor(WINDOW_BACKGROUND[resolved]);
+    if (process.platform !== 'darwin') {
+      win.setTitleBarOverlay(titleBarOverlayOptions(resolved));
+    }
+  }
+}
+
+function broadcastGlobalSettings() {
+  const globalSettings = loadGlobalSettings();
+  for (const win of [mainWindow, settingsWindow]) {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('global-settings-changed', globalSettings);
+    }
   }
 }
 
@@ -153,6 +186,24 @@ function saveSettings(partial) {
   }
   settingsCache = next;
   return { ok: true };
+}
+
+function saveOwnedSettings(partial, allowedKeys) {
+  if (!partial || typeof partial !== 'object' || Array.isArray(partial)) {
+    return { ok: false, error: '无效的设置内容' };
+  }
+  for (const key of Object.keys(partial)) {
+    if (!allowedKeys.has(key)) {
+      return { ok: false, error: `当前窗口无权修改设置项: ${key}` };
+    }
+  }
+  if ('theme' in partial && !THEME_PREFERENCES.has(partial.theme)) {
+    return { ok: false, error: '无效的主题' };
+  }
+  if ('language' in partial && !LANGUAGE_PREFERENCES.has(partial.language)) {
+    return { ok: false, error: '无效的语言' };
+  }
+  return saveSettings(partial);
 }
 
 function sidecarPath() {
@@ -343,16 +394,43 @@ ipcMain.handle('sidecar-call', async (_event, { cmd, args }) => {
   return call(cmd, args);
 });
 
-ipcMain.handle('settings-load', async () => {
+function isSender(event, win) {
+  return Boolean(win && !win.isDestroyed() && event.sender === win.webContents);
+}
+
+ipcMain.handle('settings-load', async (event) => {
+  if (!isSender(event, mainWindow)) throw new Error('当前窗口无权读取转换设置');
   return { ...loadSettings(), configFile: CONFIG_FILE() };
 });
 
-ipcMain.handle('settings-save', async (_event, partial) => {
-  const result = saveSettings(partial);
-  if (result.ok && partial && typeof partial.theme === 'string') {
-    applyWindowTheme(partial.theme);
+ipcMain.handle('settings-save', async (event, partial) => {
+  if (!isSender(event, mainWindow)) {
+    return { ok: false, error: '当前窗口无权修改转换设置' };
   }
-  return result;
+  return saveOwnedSettings(partial, CONVERSION_SETTING_KEYS);
+});
+
+ipcMain.handle('global-settings-load', async (event) => {
+  if (!isSender(event, settingsWindow)) throw new Error('当前窗口无权读取全局设置');
+  return loadGlobalSettings();
+});
+
+ipcMain.handle('global-settings-save', async (event, partial) => {
+  if (!isSender(event, settingsWindow)) {
+    return { ok: false, error: '当前窗口无权修改全局设置' };
+  }
+  const result = saveOwnedSettings(partial, GLOBAL_SETTING_KEYS);
+  if (!result.ok) return result;
+  const globalSettings = loadGlobalSettings();
+  applyWindowTheme(globalSettings.theme);
+  broadcastGlobalSettings();
+  return { ok: true, settings: globalSettings };
+});
+
+ipcMain.handle('open-settings-window', async (event) => {
+  if (!isSender(event, mainWindow)) return { ok: false };
+  createSettingsWindow();
+  return { ok: true };
 });
 
 ipcMain.handle('pick-files', async (_event, options = {}) => {
@@ -425,6 +503,17 @@ ipcMain.handle('open-external', async (_event, url) => {
 // 窗口
 // --------------------------------------------------------------------------
 
+function loadRendererPage(win, page) {
+  const devServerUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devServerUrl) {
+    // 开发模式由 Vite 提供渲染层，才能启用 React Fast Refresh / HMR。
+    const base = devServerUrl.endsWith('/') ? devServerUrl : `${devServerUrl}/`;
+    win.loadURL(new URL(page, base).toString());
+    return;
+  }
+  win.loadFile(path.join(__dirname, '..', 'dist', page));
+}
+
 function createWindow() {
   // 首帧前就要知道主题：从主进程同步读取已保存的偏好，随窗口参数下发给
   // preload，页面可在绘制前写入 data-theme，并把窗口底色设成同一主题。
@@ -436,6 +525,10 @@ function createWindow() {
     height: 860,
     minWidth: 1024,
     minHeight: 680,
+    // Electron 45 内置窗口几何记忆：位置、大小、最大化/全屏状态恢复，
+    // 超出屏幕范围时自动夹回可见区域。name 在本次应用运行内必须唯一。
+    name: 'kindle-main',
+    windowStatePersistence: true,
     title: 'Kindle 漫画传输',
     backgroundColor: WINDOW_BACKGROUND[resolvedTheme],
   };
@@ -462,10 +555,64 @@ function createWindow() {
     },
   });
 
-  mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  loadRendererPage(mainWindow, 'index.html');
 
   mainWindow.on('closed', () => {
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.close();
+    }
     mainWindow = null;
+  });
+}
+
+function createSettingsWindow() {
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    if (settingsWindow.isMinimized()) settingsWindow.restore();
+    settingsWindow.show();
+    settingsWindow.focus();
+    return;
+  }
+
+  const themePreference = normalizeThemePreference(loadSettings().theme);
+  const resolvedTheme = resolveTheme(themePreference);
+  const windowOptions = {
+    width: 600,
+    height: 380,
+    minWidth: 480,
+    minHeight: 360,
+    center: true,
+    name: 'kindle-settings',
+    // 设置窗口只记忆位置和大小，不恢复最大化/全屏状态。
+    windowStatePersistence: { displayMode: false },
+    maximizable: false,
+    fullscreenable: false,
+    title: '设置',
+    backgroundColor: WINDOW_BACKGROUND[resolvedTheme],
+  };
+  if (process.platform === 'darwin') {
+    windowOptions.titleBarStyle = 'hiddenInset';
+  } else {
+    windowOptions.titleBarStyle = 'hidden';
+    windowOptions.titleBarOverlay = titleBarOverlayOptions(resolvedTheme);
+  }
+
+  settingsWindow = new BrowserWindow({
+    ...windowOptions,
+    webPreferences: {
+      preload: path.join(__dirname, 'settings-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      additionalArguments: [
+        `--initial-theme-preference=${themePreference}`,
+        `--initial-resolved-theme=${resolvedTheme}`,
+        `--initial-platform=${process.platform}`,
+      ],
+    },
+  });
+
+  loadRendererPage(settingsWindow, 'settings.html');
+  settingsWindow.on('closed', () => {
+    settingsWindow = null;
   });
 }
 
@@ -511,3 +658,9 @@ app.on('activate', () => {
 app.on('before-quit', () => {
   if (sidecar) sidecar.kill();
 });
+
+// 开发模式热重启时，Node 子进程会收到 SIGTERM；走正常退出流程，
+// 让 sidecar 随主进程一起结束。
+if (process.env.VITE_DEV_SERVER_URL) {
+  process.on('SIGTERM', () => app.quit());
+}

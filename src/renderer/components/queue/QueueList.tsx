@@ -4,6 +4,7 @@ import { useWorkspace } from '../../features/workspace/WorkspaceProvider';
 import type { QueueItem } from '../../features/workspace/types';
 import { cx } from '../../utils/cx';
 import { formatSize } from '../../utils/format';
+import { Tooltip } from '../common/Tooltip';
 import styles from './QueueList.module.less';
 
 function progressPercent(item: QueueItem): number {
@@ -80,34 +81,43 @@ export function QueueList() {
         queue.map((item) => {
           const terminal =
             item.status === 'done' || item.status === 'error' || item.status === 'cancelled';
+          const meta = queueMeta(item, t);
+          const actionTitle = terminal
+            ? t('queue.removeItemTitle')
+            : t('queue.cancelItemTitle');
           return (
             <li
               key={item.id}
               className={cx(styles.queueItem, styles[item.status])}
             >
               <div className={styles.queueItemMain}>
-                <span className={styles.queueName}>{item.name}</span>
+                <Tooltip content={item.name}>
+                  <span className={styles.queueName}>{item.name}</span>
+                </Tooltip>
                 <div className={styles.progress}>
                   <div
                     className={styles.progressBar}
                     style={{ width: `${progressPercent(item)}%` }}
                   />
                 </div>
-                <span className={styles.queueMeta}>{queueMeta(item, t)}</span>
+                <Tooltip content={meta}>
+                  <span className={styles.queueMeta}>{meta}</span>
+                </Tooltip>
               </div>
-              <button
-                className="icon-btn"
-                type="button"
-                aria-label={
-                  terminal
-                    ? t('queue.removeItemAria', { name: item.name })
-                    : t('queue.cancelItemAria', { name: item.name })
-                }
-                title={terminal ? t('queue.removeItemTitle') : t('queue.cancelItemTitle')}
-                onClick={() => void toggleQueueItem(item.id)}
-              >
-                ×
-              </button>
+              <Tooltip content={actionTitle}>
+                <button
+                  className="icon-btn"
+                  type="button"
+                  aria-label={
+                    terminal
+                      ? t('queue.removeItemAria', { name: item.name })
+                      : t('queue.cancelItemAria', { name: item.name })
+                  }
+                  onClick={() => void toggleQueueItem(item.id)}
+                >
+                  ×
+                </button>
+              </Tooltip>
             </li>
           );
         })

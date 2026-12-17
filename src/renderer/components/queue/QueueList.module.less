@@ -11,18 +11,39 @@
   flex-direction: row;
   flex: 1;
   min-width: 0;
+  height: 100%;
+  align-items: center;
   overflow-x: auto;
+  overflow-y: hidden;
   gap: var(--space-2);
 
   .queue-item {
-    min-width: 200px;
-    max-width: 260px;
+    width: 260px;
+    min-width: 220px;
+    max-width: 280px;
     flex-shrink: 0;
+    padding: 2px var(--space-2);
+  }
+
+  .queue-item-main {
+    gap: 1px;
   }
 
   .queue-empty {
     color: var(--color-muted-foreground);
     font-size: 12px;
+  }
+
+  // 名称独占一行，状态文本单行截断，避免状态文字挤掉书名。
+  .queue-name {
+    line-height: 15px;
+  }
+
+  .queue-meta {
+    line-height: 13px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 

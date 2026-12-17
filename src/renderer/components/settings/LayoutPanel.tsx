@@ -9,7 +9,7 @@ export function LayoutPanel() {
   const { form, updateOption, updateRangeValue, commitPreview } = useWorkspace();
 
   return (
-    <Panel title={t('settings.layout.title')}>
+    <Panel title={t('settings.layout.title')} subtle>
       <label className="field">
         <span className="field-label">{t('settings.layout.fitLabel')}</span>
         <select

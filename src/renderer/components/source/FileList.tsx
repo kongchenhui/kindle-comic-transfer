@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useWorkspace } from '../../features/workspace/WorkspaceProvider';
 import { cx } from '../../utils/cx';
+import { Tooltip } from '../common/Tooltip';
+import { TrashIcon } from '../common/icons';
 import styles from './SourcePanel.module.less';
 
 export function FileList() {
@@ -21,6 +23,10 @@ export function FileList() {
   const selected = files.filter((file) => file.checked).length;
   const allSelected = total > 0 && selected === total;
   const partiallySelected = selected > 0 && selected < total;
+  const countText =
+    selected > 0
+      ? t('files.selectedCount', { selected, total })
+      : t(total === 1 ? 'files.totalCountOne' : 'files.totalCount', { total });
 
   useEffect(() => {
     if (selectAllRef.current) {
@@ -41,20 +47,23 @@ export function FileList() {
           />
           <span>{t('source.selectAll')}</span>
         </label>
-        <span className={styles.fileCount} id="fileCount">
-          {selected > 0
-            ? t('files.selectedCount', { selected, total })
-            : t('files.totalCount', { total })}
-        </span>
-        <button
-          className="btn btn-ghost btn-sm"
-          id="btnRemoveSelected"
-          type="button"
-          disabled={selected === 0}
-          onClick={removeSelectedFiles}
-        >
-          {t('source.removeSelected')}
-        </button>
+        <div className={styles.fileCount} id="fileCount">
+          <Tooltip content={countText}>
+            <span className={styles.fileCountText}>{countText}</span>
+          </Tooltip>
+        </div>
+        <Tooltip content={t('source.removeSelected')}>
+          <button
+            className={`btn btn-ghost btn-sm ${styles.toolbarIconButton}`}
+            id="btnRemoveSelected"
+            type="button"
+            disabled={selected === 0}
+            aria-label={t('source.removeSelected')}
+            onClick={removeSelectedFiles}
+          >
+            <TrashIcon />
+          </button>
+        </Tooltip>
       </div>
       <ul className={styles.fileList} id="fileList" aria-label={t('source.fileListAria')}>
         {files.map((file, index) => {
@@ -82,22 +91,24 @@ export function FileList() {
                 onChange={(event) => toggleFileChecked(index, event.target.checked)}
               />
               <div className={styles.fileItemMain}>
-                <span className={styles.fileName} title={file.path}>
-                  {file.name}
-                </span>
+                <Tooltip content={file.path}>
+                  <span className={styles.fileName}>{file.name}</span>
+                </Tooltip>
                 <span className={styles.fileMeta}>{meta}</span>
               </div>
-              <button
-                className="icon-btn"
-                type="button"
-                aria-label={t('files.removeAria', { name: file.name })}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  removeFile(index);
-                }}
-              >
-                ×
-              </button>
+              <Tooltip content={t('files.removeAria', { name: file.name })}>
+                <button
+                  className="icon-btn"
+                  type="button"
+                  aria-label={t('files.removeAria', { name: file.name })}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    removeFile(index);
+                  }}
+                >
+                  ×
+                </button>
+              </Tooltip>
             </li>
           );
         })}

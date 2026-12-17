@@ -9,7 +9,7 @@ export function SpreadPanel() {
   const { form, updateOption } = useWorkspace();
 
   return (
-    <Panel title={t('settings.spread.title')}>
+    <Panel title={t('settings.spread.title')} subtle>
       <label className="field">
         <span className="field-label">{t('settings.spread.modeLabel')}</span>
         <select

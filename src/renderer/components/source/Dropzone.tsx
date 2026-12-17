@@ -8,7 +8,11 @@ import styles from './SourcePanel.module.less';
 /** Electron 的 File 对象在运行时带有 path 字段，DOM 类型里没有。 */
 type FileWithPath = File & { path?: string };
 
-export function Dropzone() {
+interface DropzoneProps {
+  compact?: boolean;
+}
+
+export function Dropzone({ compact = false }: DropzoneProps) {
   const { t } = useTranslation();
   const { pickAndAddFiles, addFiles } = useWorkspace();
   const [dragging, setDragging] = useState(false);
@@ -40,7 +44,7 @@ export function Dropzone() {
 
   return (
     <div
-      className={cx(styles.dropzone, dragging && styles.dragover)}
+      className={cx(styles.dropzone, compact && styles.compact, dragging && styles.dragover)}
       id="dropzone"
       tabIndex={0}
       role="button"
@@ -52,7 +56,7 @@ export function Dropzone() {
       onDrop={handleDrop}
     >
       <UploadIcon />
-      <p className={styles.dropzoneMain}>{t('source.dropzoneMain')}</p>
+      <p className={styles.dropzoneMain}>{t(compact ? 'source.dropzoneCompact' : 'source.dropzoneMain')}</p>
       <p className={styles.dropzoneHint}>{t('source.dropzoneHint')}</p>
     </div>
   );

@@ -37,6 +37,29 @@
   font-size: 11px;
 }
 
+// 已经有文件时收起大拖放区，只留一条可继续拖入/点击的入口，
+// 把高度让给真正要操作的文件列表和按钮。
+.compact {
+  flex-direction: row;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  text-align: left;
+
+  > svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .dropzone-hint {
+    display: none;
+  }
+
+  .dropzone-main {
+    font-size: 12px;
+  }
+}
+
 // 源文件操作按钮组
 .source-actions {
   display: grid;
@@ -52,17 +75,40 @@
 .file-toolbar {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-2);
+  column-gap: 6px;
+  padding: var(--space-1) 6px;
   background: var(--color-muted);
   border-radius: var(--radius-sm);
+
+  .switch {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+}
+
+.toolbar-icon-button {
+  width: var(--control-height-sm);
+  padding: 0;
 }
 
 .file-count {
+  display: flex;
+  align-items: center;
   flex: 1;
-  font-size: 11px;
+  min-width: 0;
+  min-height: var(--control-height-sm);
+}
+
+// 数量文字允许省略，完整内容由统一 Tooltip 展示，避免英文在窄栏里压到按钮上。
+.file-count-text {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--control-font-sm);
+  font-variant-numeric: tabular-nums;
   color: var(--color-muted-foreground);
-  font-family: var(--font-mono);
 }
 
 .file-check {
@@ -79,8 +125,18 @@
   margin: 0;
   padding: 0;
   display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   flex-direction: column;
   gap: var(--space-1);
+}
+
+@media (max-height: 760px) {
+  .file-list {
+    flex: none;
+    overflow: visible;
+  }
 }
 
 .file-item {
@@ -117,4 +173,20 @@
 .file-meta {
   color: var(--color-muted-foreground);
   font-size: 11px;
+}
+
+// 源文件区吃掉剩余高度，文件列表自己滚动；只让文件列表滚动而不把
+// 下面的目标设备和输出挤出可见区域。窗口很矮时退回整栏滚动。
+.source-panel {
+  flex: 1;
+  min-height: 340px;
+  overflow: hidden;
+}
+
+@media (max-height: 760px) {
+  .source-panel {
+    flex: none;
+    min-height: 0;
+    overflow: visible;
+  }
 }

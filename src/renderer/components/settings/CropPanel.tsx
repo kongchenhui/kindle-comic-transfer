@@ -8,7 +8,7 @@ export function CropPanel() {
   const { form, updateOption, updateRangeValue, commitPreview } = useWorkspace();
 
   return (
-    <Panel title={t('settings.crop.title')}>
+    <Panel title={t('settings.crop.title')} subtle>
       <SwitchField
         id="cropMargins"
         checked={form.cropMargins}

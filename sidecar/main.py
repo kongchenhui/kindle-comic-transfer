@@ -15,12 +15,14 @@ import os
 import platform
 import queue
 import re
+import secrets
 import shutil
 import subprocess
 import sys
 import threading
 import traceback
 from pathlib import Path
+from urllib.parse import quote
 
 # 让 kindletool 可被导入
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -58,10 +60,25 @@ from kindletool.devices import list_devices  # noqa: E402
 from kindletool.pipeline import SUPPORTED_INPUTS, ConvertJob, Converter, work_dir_for  # noqa: E402
 from kindletool.readers import IMAGE_EXTS, probe  # noqa: E402
 from kindletool import tooling  # noqa: E402
+from kindletool.library import (  # noqa: E402
+    FoundBook,
+    parse_mtp_library,
+    parse_remove_status,
+    resolve_mounted_target,
+    scan_mounted,
+    scan_mtp,
+)
 
 _write_lock = threading.Lock()
 _jobs: dict[str, Converter] = {}
 _jobs_lock = threading.Lock()
+
+# 所有会打开或写入设备的操作共用这把锁。传输可以等待，设备书籍操作拿不到
+# 就立即返回忙，避免两个 MTP 会话叠在一起，或传输与删除互相踩。
+_device_lock = threading.Lock()
+
+# 最近一次设备书籍快照。公开 ID 到真实对象只保存在这里，前端无法伪造路径。
+_library_snapshot: dict | None = None
 
 
 def emit(obj: dict) -> None:
@@ -321,6 +338,26 @@ def _run(cmd: list[str], timeout: int = 60) -> tuple[int, str, str]:
             encoding="utf-8",
             errors="replace",
             stdin=subprocess.DEVNULL,
+            timeout=timeout,
+            **_hidden_window_kwargs(),
+        )
+        return proc.returncode, proc.stdout, proc.stderr
+    except FileNotFoundError:
+        return 127, "", f"命令不存在: {cmd[0]}"
+    except subprocess.TimeoutExpired:
+        return 124, "", "超时"
+
+
+def _run_with_input(cmd: list[str], text: str, timeout: int = 60) -> tuple[int, str, str]:
+    """带 stdin 的一次性命令，用于把删除目标交给 MTP 助手。"""
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            input=text,
             timeout=timeout,
             **_hidden_window_kwargs(),
         )
@@ -594,6 +631,12 @@ def _mtp_transport_available() -> bool:
 
 
 def cmd_transfer(args: dict) -> dict:
+    """串行执行设备传输；管理操作正在占用设备时等待它很快完成。"""
+    with _device_lock:
+        return _transfer_locked(args)
+
+
+def _transfer_locked(args: dict) -> dict:
     """把文件传到 Kindle。
 
     优先走挂载卷（直接拷贝）；否则走 MTP：自带助手优先（macOS/Linux 是
@@ -724,6 +767,287 @@ def cmd_transfer(args: dict) -> dict:
         copied.append({"file": src.name, "size": src.stat().st_size})
 
     return {"ok": True, "method": "mtp", "target": destination, "copied": copied}
+
+
+# --------------------------------------------------------------------------
+# 设备内书籍
+# --------------------------------------------------------------------------
+
+def _library_error(code: str, detail: str = "") -> dict:
+    return {"ok": False, "code": code, "detail": detail[:400] if detail else ""}
+
+
+def _clear_library_snapshot() -> None:
+    global _library_snapshot
+    _library_snapshot = None
+
+
+def _manage_lock() -> bool:
+    # 管理操作不能无限等传输；拿不到就让界面显示设备忙。
+    return _device_lock.acquire(blocking=False)
+
+
+def _helper_failure(code: int, stderr: str) -> dict:
+    text = (stderr or "").lower()
+    if code == 2 or "usage:" in text or "unknown command" in text:
+        return _library_error("helper_outdated", stderr)
+    return _library_error("read_failed", stderr)
+
+
+def _store_snapshot(
+    kind: str,
+    identity: dict,
+    device: dict,
+    scan,
+    scanned_at_ms: int,
+) -> dict:
+    global _library_snapshot
+    token = secrets.token_urlsafe(12)
+    entries: dict[str, FoundBook] = {}
+    books = []
+    for book in scan.books:
+        public_id = secrets.token_urlsafe(9)
+        while public_id in entries:
+            public_id = secrets.token_urlsafe(9)
+        entries[public_id] = book
+        books.append(
+            {
+                "id": public_id,
+                "name": book.name,
+                "format": book.format,
+                "size": book.size,
+                "modified": book.modified_ms,
+                "location": (book.folder.lstrip("/") + "/" + book.name).replace("//", "/"),
+            }
+        )
+    _library_snapshot = {
+        "token": token,
+        "kind": kind,
+        "identity": identity,
+        "device": device,
+        "entries": entries,
+        "scanned_at": scanned_at_ms,
+    }
+    return {
+        "ok": True,
+        "snapshot": token,
+        "device": device,
+        "books": books,
+        "total": scan.total,
+        "total_size": scan.total_size,
+        "truncated": scan.truncated,
+        "scanned_at": scanned_at_ms,
+    }
+
+
+def _mounted_identity(mounted: dict) -> tuple[str, dict] | None:
+    try:
+        docs = Path(mounted["documents"]).resolve(strict=True)
+    except OSError:
+        return None
+    return str(docs), {"documents": str(docs)}
+
+
+def _mtp_identity() -> dict | None:
+    usb = _usb_kindles()
+    if not usb:
+        return None
+    serials = sorted({str(item.get("serial") or "") for item in usb} - {""})
+    return {"serials": serials}
+
+
+def cmd_list_device_books(_args: dict) -> dict:
+    global _library_snapshot
+    if not _manage_lock():
+        return _library_error("device_busy")
+    try:
+        _library_snapshot = None
+        mounted = _find_mounted_kindle()
+        if mounted:
+            identity = _mounted_identity(mounted)
+            if identity is None:
+                return _library_error("not_connected")
+            docs_text, identity_payload = identity
+            scan = scan_mounted(Path(docs_text))
+            name = str(mounted.get("name") or "Kindle")
+            return _store_snapshot(
+                "mounted",
+                identity_payload,
+                {"kind": "mounted", "name": name},
+                scan,
+                _now_ms(),
+            )
+
+        mtp_identity = _mtp_identity()
+        if mtp_identity is None:
+            return _library_error("device_not_connected")
+        helper = _mtp_helper()
+        if not helper:
+            return _library_error("helper_unavailable")
+        code, out, err = _run([helper, "library"], timeout=180)
+        if code != 0:
+            return _helper_failure(code, err or out)
+        try:
+            payload = parse_mtp_library(out)
+            scan = scan_mtp(payload)
+        except (ValueError, json.JSONDecodeError) as exc:
+            return _library_error("read_failed", str(exc))
+        device_name = str(_usb_kindles()[0].get("name") or "Kindle") if _usb_kindles() else "Kindle"
+        return _store_snapshot(
+            "mtp",
+            mtp_identity,
+            {"kind": "mtp", "name": device_name},
+            scan,
+            _now_ms(),
+        )
+    except Exception as exc:  # noqa: BLE001
+        log(traceback.format_exc())
+        return _library_error("read_failed", str(exc))
+    finally:
+        _device_lock.release()
+
+
+def _now_ms() -> int:
+    import time
+
+    return int(time.time() * 1000)
+
+
+def _drop_snapshot_entries(ids: list[str]) -> None:
+    global _library_snapshot
+    if not _library_snapshot:
+        return
+    entries = _library_snapshot["entries"]
+    for public_id in ids:
+        entries.pop(public_id, None)
+
+
+def _delete_mounted(snapshot: dict, targets: list[tuple[str, FoundBook]]) -> dict:
+    mounted = _find_mounted_kindle()
+    if not mounted:
+        if _usb_kindles():
+            return _library_error("device_changed")
+        return _library_error("device_not_connected")
+    identity = _mounted_identity(mounted)
+    if identity is None:
+        return _library_error("device_not_connected")
+    docs_text, _ = identity
+    if docs_text != snapshot["identity"].get("documents"):
+        return _library_error("device_changed")
+    root = Path(docs_text)
+    deleted: list[str] = []
+    gone: list[str] = []
+    failed: list[dict] = []
+    for public_id, book in targets:
+        target, reason = resolve_mounted_target(root, book.ref, book.name)
+        if target is None:
+            if reason == "not_found":
+                gone.append(public_id)
+            elif reason == "mismatch":
+                failed.append({"id": public_id, "code": "changed"})
+            elif reason == "invalid_ref":
+                failed.append({"id": public_id, "code": "changed"})
+            elif reason == "not_connected":
+                failed.append({"id": public_id, "code": "device_error"})
+            else:
+                failed.append({"id": public_id, "code": "delete_failed"})
+            continue
+        try:
+            target.unlink()
+            deleted.append(public_id)
+        except FileNotFoundError:
+            gone.append(public_id)
+        except OSError as exc:
+            log(f"[library] delete {book.name} failed: {exc}")
+            failed.append({"id": public_id, "code": "delete_failed"})
+    _drop_snapshot_entries(deleted + gone)
+    return {"ok": True, "deleted": deleted, "gone": gone, "failed": failed}
+
+
+def _delete_mtp(snapshot: dict, targets: list[tuple[str, FoundBook]]) -> dict:
+    current_identity = _mtp_identity()
+    if current_identity is None:
+        return _library_error("device_not_connected")
+    saved_serials = snapshot["identity"].get("serials") or []
+    current_serials = current_identity.get("serials") or []
+    if saved_serials and current_serials and set(saved_serials).isdisjoint(current_serials):
+        return _library_error("device_changed")
+    helper = _mtp_helper()
+    if not helper:
+        return _library_error("helper_unavailable")
+
+    lines = []
+    for _, book in targets:
+        lines.append(
+            "\t".join(
+                (
+                    quote(book.ref, safe=""),
+                    quote(book.name, safe=""),
+                    quote(book.folder, safe=""),
+                )
+            )
+        )
+    payload = "\n".join(lines) + "\n"
+    code, out, err = _run_with_input([helper, "remove"], payload, timeout=180)
+    statuses = parse_remove_status(out, len(targets))
+    if not any(statuses):
+        if code == 2 or "usage:" in (err or "").lower() or "unknown command" in (err or "").lower():
+            return _helper_failure(code, err or out)
+        if code != 0 or err:
+            log(f"[library] remove failed exit={code}: {err.strip()[:300]}")
+        return _library_error("delete_failed", err)
+
+    deleted: list[str] = []
+    gone: list[str] = []
+    failed: list[dict] = []
+    status_map = {"deleted": "deleted", "not_found": "gone", "mismatch": "changed", "failed": "delete_failed"}
+    for index, (public_id, book) in enumerate(targets):
+        status = statuses[index] or "failed"
+        outcome = status_map.get(status, "delete_failed")
+        if outcome == "deleted":
+            deleted.append(public_id)
+        elif outcome == "gone":
+            gone.append(public_id)
+        else:
+            failed.append({"id": public_id, "code": outcome})
+    if code != 0:
+        log(f"[library] remove exit={code} after {len(statuses)} statuses: {err.strip()[:300]}")
+    _drop_snapshot_entries(deleted + gone)
+    return {"ok": True, "deleted": deleted, "gone": gone, "failed": failed}
+
+
+def cmd_delete_device_books(args: dict) -> dict:
+    snapshot_token = args.get("snapshot")
+    raw_ids = args.get("ids")
+    if not isinstance(snapshot_token, str) or not isinstance(raw_ids, list):
+        return _library_error("invalid_request")
+    ids: list[str] = []
+    for item in raw_ids:
+        if not isinstance(item, str) or not item:
+            return _library_error("invalid_request")
+        if item not in ids:
+            ids.append(item)
+    if not ids:
+        return _library_error("invalid_request")
+
+    if not _manage_lock():
+        return _library_error("device_busy")
+    try:
+        snapshot = _library_snapshot
+        if not snapshot or snapshot["token"] != snapshot_token:
+            return _library_error("stale_snapshot")
+        entries = snapshot["entries"]
+        if any(public_id not in entries for public_id in ids):
+            return _library_error("stale_snapshot")
+        targets = [(public_id, entries[public_id]) for public_id in ids]
+        if snapshot["kind"] == "mounted":
+            return _delete_mounted(snapshot, targets)
+        return _delete_mtp(snapshot, targets)
+    except Exception as exc:  # noqa: BLE001
+        log(traceback.format_exc())
+        return _library_error("delete_failed", str(exc))
+    finally:
+        _device_lock.release()
 
 
 # --------------------------------------------------------------------------
@@ -860,6 +1184,8 @@ COMMANDS = {
     "abilities": cmd_abilities,
     "detect_kindle": cmd_detect_kindle,
     "transfer": cmd_transfer,
+    "list_device_books": cmd_list_device_books,
+    "delete_device_books": cmd_delete_device_books,
     "convert": cmd_convert,
     "convert_async": cmd_convert_async,
     "cancel": cmd_cancel,

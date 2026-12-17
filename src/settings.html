@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>设置</title>
+  <script>
+    (function () {
+      var bridge = window.appSettings;
+      if (!bridge) return;
+      if (bridge.initialResolvedTheme === 'light' || bridge.initialResolvedTheme === 'dark') {
+        document.documentElement.dataset.theme = bridge.initialResolvedTheme;
+      }
+      if (bridge.initialPlatform) {
+        document.documentElement.dataset.platform = bridge.initialPlatform;
+      }
+    })();
+  </script>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module" src="./renderer/settings-main.tsx"></script>
+</body>
+</html>

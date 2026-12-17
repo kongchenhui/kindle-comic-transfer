@@ -1,16 +1,13 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ActionBar } from './components/layout/ActionBar';
-import { TopBar } from './components/layout/TopBar';
+import { TopBar, type AppView } from './components/layout/TopBar';
 import { ToastHost } from './components/common/ToastHost';
+import { DeviceLibraryPage } from './components/device-library/DeviceLibraryPage';
 import { DevicePanel } from './components/device/DevicePanel';
 import { OutputPanel } from './components/output/OutputPanel';
 import { PreviewPanel } from './components/preview/PreviewPanel';
-import { CropPanel } from './components/settings/CropPanel';
-import { LayoutPanel } from './components/settings/LayoutPanel';
-import { QualityPanel } from './components/settings/QualityPanel';
-import { ReadingPanel } from './components/settings/ReadingPanel';
-import { SpreadPanel } from './components/settings/SpreadPanel';
+import { InspectorPanel } from './components/settings/InspectorPanel';
 import { SourcePanel } from './components/source/SourcePanel';
 import { useWorkspace } from './features/workspace/WorkspaceProvider';
 import { cx } from './utils/cx';
@@ -19,8 +16,9 @@ import styles from './App.module.less';
 export function App() {
   const { form } = useWorkspace();
   const { t, i18n } = useTranslation();
+  const [view, setView] = useState<AppView>('convert');
 
-  // 语言状态由表单保存（并写入 settings.json）；这里同步 i18next 与文档元数据。
+  // 语言状态保存在表单中（来自独立设置窗口的广播）；这里同步 i18next 与文档元数据。
   useEffect(() => {
     document.documentElement.lang = form.language;
     if (i18n.language !== form.language) {
@@ -34,23 +32,36 @@ export function App() {
 
   return (
     <div className={styles.app}>
-      <TopBar />
-      <div className={styles.body}>
-        <aside className={styles.sidebar}>
-          <SourcePanel />
-          <DevicePanel />
-          <OutputPanel />
-        </aside>
-        <PreviewPanel />
-        <aside className={cx(styles.sidebar, styles.sidebarRight)}>
-          <LayoutPanel />
-          <CropPanel />
-          <SpreadPanel />
-          <QualityPanel />
-          <ReadingPanel />
-        </aside>
+      <TopBar view={view} onViewChange={setView} />
+      <div
+        className={styles.viewPanel}
+        id="view-panel-convert"
+        role="tabpanel"
+        aria-labelledby="view-tab-convert"
+        hidden={view !== 'convert'}
+      >
+        <div className={styles.body}>
+          <aside className={styles.sidebar}>
+            <SourcePanel />
+            <DevicePanel />
+            <OutputPanel />
+          </aside>
+          <PreviewPanel />
+          <aside className={cx(styles.sidebar, styles.sidebarRight, styles.inspector)}>
+            <InspectorPanel />
+          </aside>
+        </div>
+        <ActionBar />
       </div>
-      <ActionBar />
+      <div
+        className={styles.viewPanel}
+        id="view-panel-library"
+        role="tabpanel"
+        aria-labelledby="view-tab-library"
+        hidden={view !== 'library'}
+      >
+        {view === 'library' ? <DeviceLibraryPage /> : null}
+      </div>
       <ToastHost />
     </div>
   );
