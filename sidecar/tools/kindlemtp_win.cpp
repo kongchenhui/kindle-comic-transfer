@@ -731,6 +731,23 @@ struct RemoveTarget {
     std::wstring folder;
 };
 
+
+HRESULT deleteWpdObject(IPortableDeviceContent* content, const std::wstring& objectId) {
+    ComPtr<IPortableDevicePropVariantCollection> objectIds;
+    HRESULT hr = CoCreateInstance(CLSID_PortableDevicePropVariantCollection, nullptr,
+                                  CLSCTX_INPROC_SERVER, IID_PPV_ARGS(objectIds.GetAddressOf()));
+    if (FAILED(hr)) return hr;
+
+    PROPVARIANT value = {};
+    value.vt = VT_LPWSTR;
+    value.pwszVal = const_cast<LPWSTR>(objectId.c_str());
+    hr = objectIds->Add(&value);
+    if (FAILED(hr)) return hr;
+
+    ComPtr<IPortableDevicePropVariantCollection> results;
+    return content->Delete(0, objectIds.Get(), results.GetAddressOf());
+}
+
 int cmdRemove() {
     std::string raw = readAllStdin();
     std::vector<RemoveTarget> targets;
@@ -804,8 +821,7 @@ int cmdRemove() {
             if (file.name != target.name || file.folder != target.folder) {
                 status = L"mismatch";
             } else {
-                ComPtr<IPortableDevicePropVariantCollection> results;
-                hr = content->Delete(0, file.id.c_str(), results.GetAddressOf());
+                hr = deleteWpdObject(content.Get(), file.id);
                 if (SUCCEEDED(hr)) status = L"deleted";
                 else status = L"delete_error";
             }
