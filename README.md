@@ -142,7 +142,7 @@ npm run dist -- --arm64   # macOS 指定架构（CI 发布只构建 arm64）
 - Windows x64（`windows-latest`）
 - Linux x64（`ubuntu-22.04`，为了兼容更老的 glibc）
 
-产物在 `release/`。`.github/workflows/pr.yml` 会在 Linux / macOS / Windows 上跑 sidecar 测试，并实际执行 7-Zip 下载、MTP 助手编译与 PyInstaller 打包。打包链路可以不等 tag：在 Actions 里手动运行 Release 工作流只会构建并上传 artifact，不会创建 Release。
+产物在 `release/`。`.github/workflows/pr.yml` 会在 Linux / macOS / Windows 上跑 sidecar 测试，并实际执行 7-Zip 下载、MTP 助手编译与 PyInstaller 打包；只改文档、渲染层等不涉及 sidecar 的代码时，三个平台的 sidecar 任务会统一跳过。打包链路可以不等 tag：在 Actions 里手动运行 Release 工作流只会构建并上传 artifact，不会创建 Release。
 
 打包脚本固定使用 `electron-builder --publish never`，即使检出的是 tag 也不会触发 electron-builder 的隐式 GitHub 发布；各平台 job 只上传 artifact，最后由单独的 release job 统一创建 Release。流水线会缓存 Electron / electron-builder 下载、pip 依赖和自带的 7-Zip 压缩包，避免每次构建都重新下载。
 
@@ -294,7 +294,7 @@ npm run dev:web     # 仅启动渲染层 Vite 开发服务器
 - 打包（macOS arm64）：`npm run pack` / `npm run dist` 产出签名后的 .app 与 DMG；DMG 里的 .app 通过 `codesign --verify --deep --strict`；包内 sidecar 在模拟 Finder 的短 PATH 下能找到自带 7-Zip 与 MTP 助手
 - 自带 7-Zip 可读取 RAR 与 7z 压缩包
 - 依赖清理：卸载本机 Homebrew 的 libmtp、p7zip、libusb 后，打包后的 .app 仍能握手并用自带 7-Zip 读取 RAR；开发构建在缺少 libmtp 开发依赖时会复用已构建的 `kindlemtp`
-- 14343 项自动化测试全部通过
+- 14344 项自动化测试全部通过
 
 **未验证**
 
