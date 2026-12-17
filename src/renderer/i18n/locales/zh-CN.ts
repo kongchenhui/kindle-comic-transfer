@@ -42,6 +42,7 @@ const zhCN = {
     panelTitle: '漫画源',
     dropzoneAria: '选择或拖入漫画文件',
     dropzoneMain: '拖入漫画文件，或点击选择',
+    dropzoneCompact: '拖入或点击添加',
     dropzoneHint: 'CBZ · CBR · CB7 · PDF · EPUB · AZW3 · MOBI · KFX · 图片文件夹',
     addFiles: '添加文件',
     addFolder: '添加文件夹',

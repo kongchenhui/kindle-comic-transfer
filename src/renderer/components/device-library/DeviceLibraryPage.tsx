@@ -10,6 +10,7 @@ import { cx } from '../../utils/cx';
 import { formatDateTime, formatSize } from '../../utils/format';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { RefreshIcon, TrashIcon } from '../common/icons';
+import { Tooltip } from '../common/Tooltip';
 import styles from './DeviceLibraryPage.module.less';
 
 type SortKey = 'name' | 'size' | 'modified' | 'format';
@@ -382,12 +383,12 @@ export function DeviceLibraryPage() {
                                 />
                               </td>
                               <td className={styles.nameCell}>
-                                <span className={styles.bookName} title={book.name}>
-                                  {book.name}
-                                </span>
-                                <span className={styles.location} title={book.location}>
-                                  {book.location}
-                                </span>
+                                <Tooltip content={book.name}>
+                                  <span className={styles.bookName}>{book.name}</span>
+                                </Tooltip>
+                                <Tooltip content={book.location}>
+                                  <span className={styles.location}>{book.location}</span>
+                                </Tooltip>
                               </td>
                               <td>
                                 <span className={styles.format}>{book.format.toUpperCase()}</span>

@@ -44,6 +44,7 @@ const en: typeof zhCN = {
     panelTitle: 'Comics',
     dropzoneAria: 'Choose or drop comic files',
     dropzoneMain: 'Drop comic files here, or click to choose',
+    dropzoneCompact: 'Drop or click to add',
     dropzoneHint: 'CBZ · CBR · CB7 · PDF · EPUB · AZW3 · MOBI · KFX · Image folders',
     addFiles: 'Add files',
     addFolder: 'Add folder',

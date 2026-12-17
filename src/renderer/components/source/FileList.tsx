@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useWorkspace } from '../../features/workspace/WorkspaceProvider';
 import { cx } from '../../utils/cx';
+import { Tooltip } from '../common/Tooltip';
 import styles from './SourcePanel.module.less';
 
 export function FileList() {
@@ -82,9 +83,9 @@ export function FileList() {
                 onChange={(event) => toggleFileChecked(index, event.target.checked)}
               />
               <div className={styles.fileItemMain}>
-                <span className={styles.fileName} title={file.path}>
-                  {file.name}
-                </span>
+                <Tooltip content={file.path}>
+                  <span className={styles.fileName}>{file.name}</span>
+                </Tooltip>
                 <span className={styles.fileMeta}>{meta}</span>
               </div>
               <button

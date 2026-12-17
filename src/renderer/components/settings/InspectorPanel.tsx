@@ -5,6 +5,7 @@ import { isConversionDefault } from '../../services/settings';
 import { useToast } from '../common/ToastProvider';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { Tabs, type TabOption } from '../common/Tabs';
+import { Tooltip } from '../common/Tooltip';
 import { CropPanel } from './CropPanel';
 import { LayoutPanel } from './LayoutPanel';
 import { QualityPanel } from './QualityPanel';
@@ -39,15 +40,16 @@ export function InspectorPanel() {
           panelId={panelId}
           idPrefix="inspector"
         />
-        <button
-          className="btn btn-ghost btn-sm"
-          type="button"
-          disabled={atDefault}
-          title={atDefault ? t('inspector.resetDisabled') : undefined}
-          onClick={() => setConfirmOpen(true)}
-        >
-          {t('inspector.reset')}
-        </button>
+        <Tooltip content={atDefault ? t('inspector.resetDisabled') : t('inspector.reset')}>
+          <button
+            className="btn btn-ghost btn-sm"
+            type="button"
+            disabled={atDefault}
+            onClick={() => setConfirmOpen(true)}
+          >
+            {t('inspector.reset')}
+          </button>
+        </Tooltip>
       </div>
       <div className={styles.scroll}>
         <div

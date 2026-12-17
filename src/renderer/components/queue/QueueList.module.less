@@ -18,10 +18,15 @@
   gap: var(--space-2);
 
   .queue-item {
-    min-width: 200px;
-    max-width: 260px;
+    width: 260px;
+    min-width: 220px;
+    max-width: 280px;
     flex-shrink: 0;
-    padding: 4px var(--space-2);
+    padding: 2px var(--space-2);
+  }
+
+  .queue-item-main {
+    gap: 1px;
   }
 
   .queue-empty {
@@ -29,31 +34,16 @@
     font-size: 12px;
   }
 
-  // 底栏里的队列项保持两行：名称与状态同一行，下面是进度条。
-  // 状态文本再长也截断，避免撑高固定的底栏。
-  .queue-item-main {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-      'name meta'
-      'progress progress';
-    gap: 2px var(--space-2);
-  }
-
+  // 名称独占一行，状态文本单行截断，避免状态文字挤掉书名。
   .queue-name {
-    grid-area: name;
+    line-height: 15px;
   }
 
   .queue-meta {
-    grid-area: meta;
-    max-width: 120px;
+    line-height: 13px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .progress {
-    grid-area: progress;
   }
 }
 

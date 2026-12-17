@@ -566,7 +566,7 @@ function createSettingsWindow() {
   const resolvedTheme = resolveTheme(themePreference);
   const windowOptions = {
     width: 600,
-    height: 430,
+    height: 380,
     minWidth: 480,
     minHeight: 360,
     center: true,
