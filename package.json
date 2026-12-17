@@ -6,7 +6,8 @@
   "private": true,
   "author": "",
   "scripts": {
-    "dev": "vite",
+    "dev": "node scripts/dev.mjs",
+    "dev:web": "vite",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
     "start": "npm run build:helper && npm run build:7zip && npm run build && electron .",

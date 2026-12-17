@@ -116,10 +116,13 @@ pip install -r sidecar/requirements-dev.txt
 ## 运行
 
 ```bash
-npm start          # 构建界面并启动
+npm start          # 生产构建并启动
+npm run dev        # 开发模式：Vite + Electron，渲染层支持热更新
 ```
 
-注意：如果环境里设了 `ELECTRON_RUN_AS_NODE=1`，需要先清掉：
+`npm run dev` 会启动 Vite 开发服务器并让 Electron 加载它：React/CSS 改动由 HMR 直接应用，不丢当前界面状态；`electron/` 下的主进程和 preload 改动会自动重启 Electron。`npm run dev:web` 只启动 Vite 开发服务器。主进程热重启在 macOS/Linux 上会让 sidecar 正常退出；Windows 下通过终止子进程实现。
+
+注意：如果环境里设了 `ELECTRON_RUN_AS_NODE=1`，需要先清掉（`npm run dev` 会自动清掉传给 Electron 的环境）：
 
 ```bash
 env -u ELECTRON_RUN_AS_NODE npx electron .
@@ -238,7 +241,8 @@ build/          图标与 entitlements
 ```bash
 npm run typecheck   # tsc --noEmit
 npm run build       # 类型检查 + 生产构建
-npm run dev         # 仅启动渲染层开发服务器
+npm run dev         # Vite + Electron 开发模式（渲染层 HMR）
+npm run dev:web     # 仅启动渲染层 Vite 开发服务器
 ```
 
 ### 国际化

@@ -503,6 +503,17 @@ ipcMain.handle('open-external', async (_event, url) => {
 // 窗口
 // --------------------------------------------------------------------------
 
+function loadRendererPage(win, page) {
+  const devServerUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devServerUrl) {
+    // 开发模式由 Vite 提供渲染层，才能启用 React Fast Refresh / HMR。
+    const base = devServerUrl.endsWith('/') ? devServerUrl : `${devServerUrl}/`;
+    win.loadURL(new URL(page, base).toString());
+    return;
+  }
+  win.loadFile(path.join(__dirname, '..', 'dist', page));
+}
+
 function createWindow() {
   // 首帧前就要知道主题：从主进程同步读取已保存的偏好，随窗口参数下发给
   // preload，页面可在绘制前写入 data-theme，并把窗口底色设成同一主题。
@@ -544,7 +555,7 @@ function createWindow() {
     },
   });
 
-  mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  loadRendererPage(mainWindow, 'index.html');
 
   mainWindow.on('closed', () => {
     if (settingsWindow && !settingsWindow.isDestroyed()) {
@@ -599,7 +610,7 @@ function createSettingsWindow() {
     },
   });
 
-  settingsWindow.loadFile(path.join(__dirname, '..', 'dist', 'settings.html'));
+  loadRendererPage(settingsWindow, 'settings.html');
   settingsWindow.on('closed', () => {
     settingsWindow = null;
   });
@@ -647,3 +658,9 @@ app.on('activate', () => {
 app.on('before-quit', () => {
   if (sidecar) sidecar.kill();
 });
+
+// 开发模式热重启时，Node 子进程会收到 SIGTERM；走正常退出流程，
+// 让 sidecar 随主进程一起结束。
+if (process.env.VITE_DEV_SERVER_URL) {
+  process.on('SIGTERM', () => app.quit());
+}
