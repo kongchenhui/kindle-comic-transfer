@@ -63,6 +63,7 @@ const en: typeof zhCN = {
     unreadable: 'Unreadable',
     selectedCount: 'Selected {{selected}} / {{total}}',
     totalCount: '{{total}} files',
+    totalCountOne: '{{total}} file',
   },
   device: {
     panelTitle: 'Target device',

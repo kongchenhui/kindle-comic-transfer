@@ -6,6 +6,7 @@ import { useToast } from '../common/ToastProvider';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { Tabs, type TabOption } from '../common/Tabs';
 import { Tooltip } from '../common/Tooltip';
+import { ResetIcon } from '../common/icons';
 import { CropPanel } from './CropPanel';
 import { LayoutPanel } from './LayoutPanel';
 import { QualityPanel } from './QualityPanel';
@@ -42,12 +43,13 @@ export function InspectorPanel() {
         />
         <Tooltip content={atDefault ? t('inspector.resetDisabled') : t('inspector.reset')}>
           <button
-            className="btn btn-ghost btn-sm"
+            className={`btn btn-ghost btn-sm ${styles.iconButton}`}
             type="button"
             disabled={atDefault}
+            aria-label={t('inspector.reset')}
             onClick={() => setConfirmOpen(true)}
           >
-            {t('inspector.reset')}
+            <ResetIcon />
           </button>
         </Tooltip>
       </div>

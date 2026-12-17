@@ -61,6 +61,7 @@ const zhCN = {
     unreadable: '无法读取',
     selectedCount: '已选 {{selected}} / {{total}}',
     totalCount: '共 {{total}} 本',
+    totalCountOne: '共 {{total}} 本',
   },
   device: {
     panelTitle: '目标设备',

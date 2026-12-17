@@ -67,6 +67,21 @@ export function TrashIcon() {
   );
 }
 
+export function ResetIcon() {
+  return (
+    <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        d="M4 4v6h6M4.5 13a8 8 0 1 0 2.2-7.6L4 7.8"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export function UploadIcon() {
   return (
     <svg className={styles.iconLg} viewBox="0 0 24 24" aria-hidden="true">
