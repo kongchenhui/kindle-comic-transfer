@@ -8,7 +8,7 @@ export function QualityPanel() {
   const { form, updateOption, updateRangeValue, commitPreview } = useWorkspace();
 
   return (
-    <Panel title={t('settings.quality.title')}>
+    <Panel title={t('settings.quality.title')} subtle>
       <SwitchField
         id="grayscale"
         checked={form.grayscale}

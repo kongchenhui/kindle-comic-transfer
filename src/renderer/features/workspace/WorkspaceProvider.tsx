@@ -10,7 +10,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const workspace = useKindleWorkspace();
   return (
     <WorkspaceContext.Provider value={workspace}>
-      <ThemeProvider theme={workspace.form.theme} onThemeChange={workspace.setTheme}>
+      <ThemeProvider theme={workspace.form.theme} onThemeChange={() => undefined}>
         {children}
       </ThemeProvider>
     </WorkspaceContext.Provider>

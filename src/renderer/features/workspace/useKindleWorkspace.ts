@@ -1,6 +1,6 @@
 // 渲染层业务编排：文件队列、预览、设备、任务队列与设置持久化。
 // React 组件只消费这里暴露的状态和动作；IPC 细节集中在 services/kindle。
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useToast } from '../../components/common/ToastProvider';
 import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
@@ -9,24 +9,23 @@ import * as kindle from '../../services/kindle';
 import { buildConversionJob, previewCacheKey } from '../../services/job';
 import {
   applyLoadedSettings,
+  defaultConversionForm,
   DEFAULT_FORM,
-  toRendererSettings,
+  toConversionSettings,
 } from '../../services/settings';
 import type { FileEntry, FormState } from '../../types/form';
 import type {
   DevicePreset,
   KindleEventMap,
-  LanguageCode,
   ProbeResult,
   QueueAddItem,
   SidecarEvent,
-  ThemeName,
   OutputFormat,
   PreviewView,
 } from '../../types/kindle';
 import { errorMessage } from '../../utils/errors';
 import { basename } from '../../utils/format';
-import { isThemeName } from '../../utils/guards';
+import { isLanguageCode, isThemeName } from '../../utils/guards';
 import type {
   DeviceStatus,
   PreviewSuccess,
@@ -80,6 +79,7 @@ export function useKindleWorkspace(): Workspace {
   const [queue, setQueue, queueRef] = useRefState<QueueItem[]>([]);
   const [preview, setPreview] = useRefState<PreviewSuccess | null>(null);
   const [deviceStatus, setDeviceStatus] = useRefState<DeviceStatus>(INITIAL_DEVICE_STATUS);
+  const [lastTransferAt, setLastTransferAt] = useState(0);
 
   const previewCacheRef = useRef(new Map<string, PreviewSuccess>());
   const previewTokenRef = useRef(0);
@@ -90,7 +90,8 @@ export function useKindleWorkspace(): Workspace {
   // ------------------------------------------------------------------
   const persistNow = useCallback(async () => {
     try {
-      await kindle.saveSettings(toRendererSettings(formRef.current));
+      const result = await kindle.saveSettings(toConversionSettings(formRef.current));
+      if (!result.ok) throw new Error(result.error || '保存设置失败');
     } catch (error) {
       if (!configWarnedRef.current) {
         configWarnedRef.current = true;
@@ -441,26 +442,18 @@ export function useKindleWorkspace(): Workspace {
     void requestPreview();
   }, [invalidatePreview, requestPreview]);
 
+  /** 只重置会改变转换结果或目标设备的字段，保留输出目录、队列和全局设置。 */
+  const resetConversion = useCallback(() => {
+    const defaults = defaultConversionForm();
+    setForm((current) => ({ ...current, ...defaults }));
+    invalidatePreview();
+    void requestPreview();
+    void persistNow();
+  }, [invalidatePreview, persistNow, requestPreview, setForm]);
+
   const setAutoTransfer = useCallback(
     (value: boolean) => {
       updateForm({ autoTransfer: value }, true);
-    },
-    [updateForm],
-  );
-
-  const setLanguage = useCallback(
-    (language: LanguageCode) => {
-      updateForm({ language }, true);
-    },
-    [updateForm],
-  );
-
-  const setTheme = useCallback(
-    (theme: ThemeName) => {
-      updateForm({ theme }, true);
-      // 顶栏/标题栏由主进程绘制，立即持久化可让标题栏颜色和页面主题同时切换，
-      // 不必等整份表单的去抖保存（400ms）。
-      void kindle.saveSettings({ theme });
     },
     [updateForm],
   );
@@ -630,6 +623,7 @@ export function useKindleWorkspace(): Workspace {
       }));
 
       if (payload.ok) {
+        setLastTransferAt(Date.now());
         const method = payload.method === 'mtp' ? 'MTP' : 'USB';
         showToast(
           {
@@ -673,6 +667,17 @@ export function useKindleWorkspace(): Workspace {
     [setDeviceStatus, showToast],
   );
 
+  const handleGlobalSettings = useCallback(
+    (settings: KindleEventMap['global-settings-changed']) => {
+      setForm((current) => ({
+        ...current,
+        ...(isLanguageCode(settings.language) ? { language: settings.language } : {}),
+        ...(isThemeName(settings.theme) ? { theme: settings.theme } : {}),
+      }));
+    },
+    [setForm],
+  );
+
   // 订阅先于初始化建立，与旧实现 bindEvents() 在 init() 之前执行一致。
   useEffect(() => {
     const unsubscribers = [
@@ -683,11 +688,13 @@ export function useKindleWorkspace(): Workspace {
       kindle.subscribe('transfer-result', handleTransferResult),
       kindle.subscribe('sidecar-exit', handleSidecarExit),
       kindle.subscribe('sidecar-failed', handleSidecarFailed),
+      kindle.subscribe('global-settings-changed', handleGlobalSettings),
     ];
     return () => {
       for (const unsubscribe of unsubscribers) unsubscribe();
     };
   }, [
+    handleGlobalSettings,
     handleQueueItemDone,
     handleQueueItemError,
     handleSidecarEvent,
@@ -749,6 +756,7 @@ export function useKindleWorkspace(): Workspace {
     queue,
     preview,
     deviceStatus,
+    lastTransferAt,
   };
 
   const actions: WorkspaceActions = {
@@ -773,9 +781,8 @@ export function useKindleWorkspace(): Workspace {
     updateOption,
     updateRangeValue,
     commitPreview,
+    resetConversion,
     setAutoTransfer,
-    setLanguage,
-    setTheme,
     startQueue,
     clearQueue,
     toggleQueueItem,

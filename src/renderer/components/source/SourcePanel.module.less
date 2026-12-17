@@ -79,8 +79,18 @@
   margin: 0;
   padding: 0;
   display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   flex-direction: column;
   gap: var(--space-1);
+}
+
+@media (max-height: 760px) {
+  .file-list {
+    flex: none;
+    overflow: visible;
+  }
 }
 
 .file-item {
@@ -117,4 +127,20 @@
 .file-meta {
   color: var(--color-muted-foreground);
   font-size: 11px;
+}
+
+// 源文件区吃掉剩余高度，文件列表自己滚动；只让文件列表滚动而不把
+// 下面的目标设备和输出挤出可见区域。窗口很矮时退回整栏滚动。
+.source-panel {
+  flex: 1;
+  min-height: 220px;
+  overflow: hidden;
+}
+
+@media (max-height: 760px) {
+  .source-panel {
+    flex: none;
+    min-height: 0;
+    overflow: visible;
+  }
 }

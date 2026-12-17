@@ -1,7 +1,8 @@
 // 表单 <-> settings.json 的转换与加载校验。
 import type {
+  ConversionSettings,
   DevicePreset,
-  RendererSettings,
+  GlobalSettings,
   SettingsLoadResult,
 } from '../types/kindle';
 import type { FormState } from '../types/form';
@@ -41,8 +42,50 @@ export const DEFAULT_FORM: FormState = {
   theme: 'dark',
 };
 
-/** 表单 -> 持久化设置；数值规则与原来 collectSettings() 一致（见原实现）。 */
-export function toRendererSettings(form: FormState): RendererSettings {
+export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
+  language: 'zh-CN',
+  theme: 'dark',
+};
+
+/** 「恢复默认转换配置」覆盖的字段；不包含全局设置、输出目录、队列行为和预览视图。 */
+export const RESETTABLE_FORM_KEYS = [
+  'device',
+  'customWidth',
+  'customHeight',
+  'format',
+  'rightToLeft',
+  'fitMode',
+  'upscale',
+  'marginPx',
+  'spreadMode',
+  'cropMargins',
+  'cropPageNumbers',
+  'cropPower',
+  'grayscale',
+  'autocontrast',
+  'autolevel',
+  'gamma',
+  'jpegQuality',
+  'virtualPanels',
+] as const;
+
+export type ResettableForm = Pick<FormState, (typeof RESETTABLE_FORM_KEYS)[number]>;
+
+/** 内置默认转换配置，用于恢复默认；不使用上次保存值。 */
+export function defaultConversionForm(): ResettableForm {
+  const result = {} as Record<string, unknown>;
+  for (const key of RESETTABLE_FORM_KEYS) {
+    result[key] = DEFAULT_FORM[key];
+  }
+  return result as ResettableForm;
+}
+
+export function isConversionDefault(form: FormState): boolean {
+  return RESETTABLE_FORM_KEYS.every((key) => form[key] === DEFAULT_FORM[key]);
+}
+
+/** 表单 -> 主窗口可写的转换/工作区设置；不含语言和主题。 */
+export function toConversionSettings(form: FormState): ConversionSettings {
   return {
     device: form.device,
     customWidth: Number(form.customWidth) || 1272,
@@ -65,8 +108,6 @@ export function toRendererSettings(form: FormState): RendererSettings {
     virtualPanels: form.virtualPanels,
     autoTransfer: form.autoTransfer,
     view: form.view,
-    language: form.language,
-    theme: form.theme,
   };
 }
 

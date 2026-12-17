@@ -9,7 +9,7 @@ export function ReadingPanel() {
   const isKfx = form.format === 'kfx';
 
   return (
-    <Panel title={t('settings.reading.title')}>
+    <Panel title={t('settings.reading.title')} subtle>
       <label className="field">
         <span className="field-label">{t('settings.reading.virtualPanels')}</span>
         <select

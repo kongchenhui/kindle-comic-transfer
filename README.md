@@ -43,6 +43,10 @@
 
 **批量队列** — 多本排队转换，支持断点续传（中断后重新开始会跳过已完成的页）。
 
+**设备内书籍管理** — 顶栏切到「设备书籍」工作区，可查看当前 Kindle `documents/` 下的书，按名称/位置搜索、按格式筛选和排序，并在确认后批量删除。挂载卷和 MTP 机型都支持；删除只移除选择的书籍文件，不动 Kindle 生成的阅读进度与索引文件。设备写入与传输共用互斥控制，传输期间不会并发打开设备。
+
+**独立设置窗口与配置重置** — 语言、主题等全局设置放在独立窗口，修改后立即同步到所有窗口。转换目标、格式、排版、裁切和画质可在「转换调整」里一键恢复默认值；主题、语言、输出目录、自动传输、当前文件和队列不受影响。
+
 ## 为什么需要它
 
 2024 年 3 月起，Kindle 固件 5.19.2 对侧载漫画做了改动：MOBI/AZW3 出现白边、空白页、加载极慢，KFX 不受影响。所以：
@@ -160,6 +164,8 @@ npm run test:sidecar       # 跨平台调用 sidecar/.venv 里的 pytest
 2. 选机型和输出格式
 3. 中间区域实时预览适配后的效果，右侧调版面、裁切、跨页、画质
 4. 点「开始转换」，完成后自动传到 Kindle
+5. 顶栏「设备书籍」查看设备上的书并批量删除；「设置」打开独立窗口修改语言与主题
+6. 右侧「转换调整」的「恢复默认」可将本次转换参数恢复为应用默认值
 
 ## 结构
 
@@ -168,6 +174,7 @@ sidecar/kindletool/
   devices.py    设备分辨率预设
   layout.py     版面几何：居中、缩放、裁切铺满（纯计算，不碰图像）
   crop.py       裁白边、去页码
+  library.py    设备书籍扫描、快照与删除校验
   imaging.py    图像流水线
   pipeline.py   转换管线 + 断点续传
   ion.py        Amazon Ion 二进制编解码
@@ -187,11 +194,13 @@ src/
       source/                 拖放区、文件列表、漫画源面板
       device/ output/         设备与输出面板
       preview/                预览区
-      settings/               版面、裁切、跨页、画质、阅读增强
+      settings/               转换调整、版面、裁切、跨页、画质、阅读增强
+      device-library/          设备书籍表格与删除确认
+      settings-window/        独立设置窗口界面
       queue/                  队列项渲染
-      preferences/            语言与主题切换
-      common/                 图标、Panel、字段控件、Toast
-    features/workspace/       业务状态编排（预览缓存、队列事件、设置持久化）
+      common/                 图标、Panel、字段控件、Toast、确认框与页签
+    features/workspace/       业务状态编排（预览缓存、队列事件、转换设置持久化）
+    features/device-library/ 设备书籍快照、删除和跨页面状态
     services/                 任务/设置转换、window.kindle 语义封装
     api/                      preload 安全桥入口
     hooks/                    可复用的 React hooks
@@ -257,6 +266,12 @@ npm run dev         # 仅启动渲染层开发服务器
 - 语言和主题与原有设置一起保存在 `settings.json`（`language`、`theme` 字段），
   `electron/main.js` 的 `DEFAULT_SETTINGS` 白名单已扩展；旧配置文件缺少这两个字段时
   自动使用默认值。
+- 全局设置由独立设置窗口写入（`language`、`theme`），主窗口只写转换字段；两个入口分别用
+  `electron/preload.js` 与最小权限的 `electron/settings-preload.js`，主进程按来源窗口校验
+  可写字段，写入成功后通过 `global-settings-changed` 广播。设置窗口的主题/语言变化不会
+  覆盖主窗口正在编辑的转换参数。
+- 设备书籍命令为 `list_device_books` / `delete_device_books`。前端只拿到不透明 ID 和相对
+  位置，路径解析、设备身份核对和一次性批量删除都在 sidecar 与 MTP 助手里完成。
 
 ## 验证情况
 
@@ -271,13 +286,14 @@ npm run dev         # 仅启动渲染层开发服务器
 - 打包（macOS arm64）：`npm run pack` / `npm run dist` 产出签名后的 .app 与 DMG；DMG 里的 .app 通过 `codesign --verify --deep --strict`；包内 sidecar 在模拟 Finder 的短 PATH 下能找到自带 7-Zip 与 MTP 助手
 - 自带 7-Zip 可读取 RAR 与 7z 压缩包
 - 依赖清理：卸载本机 Homebrew 的 libmtp、p7zip、libusb 后，打包后的 .app 仍能握手并用自带 7-Zip 读取 RAR；开发构建在缺少 libmtp 开发依赖时会复用已构建的 `kindlemtp`
-- 14327 项自动化测试全部通过
+- 14343 项自动化测试全部通过
 
 **未验证**
 
 - Windows：WPD 助手的编译与真机 MTP 传输（CI 会编译；本机没有 Windows 环境，尚未实机验证）
 - Linux：构建、AppImage/deb 产物与真机 MTP 传输；udev 规则对非 systemd 发行版的权限情况
 - 虚拟面板在设备上的实际行为
+- 设备书籍管理在真机挂载卷和 MTP 上的列出、批量删除与传输互斥（已有模拟设备和协议测试，尚无真机记录）
 - 在别人机器上安装。ad-hoc 签名只对本机有效
 - 其他机型与固件版本（尤其是老款 USB 存储机型）
 

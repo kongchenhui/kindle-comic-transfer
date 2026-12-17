@@ -4,12 +4,10 @@ import type {
   ConversionResult,
   DevicePreset,
   JobProgress,
-  LanguageCode,
   OutputFormat,
   PreviewResult,
   PreviewView,
   QueueAddItem,
-  ThemeName,
 } from '../../types/kindle';
 
 export type PreviewSuccess = Extract<PreviewResult, { ok: true }>;
@@ -54,6 +52,8 @@ export interface WorkspaceState {
   queue: QueueItem[];
   preview: PreviewSuccess | null;
   deviceStatus: DeviceStatus;
+  /** 最近一次成功传输的时间（毫秒）；设备书籍据此提示列表已过期。 */
+  lastTransferAt: number;
 }
 
 export interface WorkspaceActions {
@@ -83,9 +83,8 @@ export interface WorkspaceActions {
   updateOption: (patch: Partial<FormState>) => void;
   updateRangeValue: (patch: Partial<FormState>) => void;
   commitPreview: () => void;
+  resetConversion: () => void;
   setAutoTransfer: (value: boolean) => void;
-  setLanguage: (language: LanguageCode) => void;
-  setTheme: (theme: ThemeName) => void;
   // 队列
   startQueue: () => Promise<void>;
   clearQueue: () => Promise<void>;

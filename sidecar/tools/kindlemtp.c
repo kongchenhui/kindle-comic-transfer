@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -292,6 +293,386 @@ static int cmd_list(void) {
     return 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* 设备书籍：library 输出 JSON，remove 从 stdin 读取删除目标             */
+/* ------------------------------------------------------------------ */
+
+static void json_string(const char *text) {
+    putchar('"');
+    for (const unsigned char *p = (const unsigned char *)(text ? text : ""); *p; p++) {
+        switch (*p) {
+            case '"': fputs("\\\"", stdout); break;
+            case '\\': fputs("\\\\", stdout); break;
+            case '\b': fputs("\\b", stdout); break;
+            case '\f': fputs("\\f", stdout); break;
+            case '\n': fputs("\\n", stdout); break;
+            case '\r': fputs("\\r", stdout); break;
+            case '\t': fputs("\\t", stdout); break;
+            default:
+                if (*p < 0x20) {
+                    printf("\\u%04x", (unsigned int)*p);
+                } else {
+                    putchar(*p);
+                }
+        }
+    }
+    putchar('"');
+}
+
+typedef struct {
+    uint32_t id;
+    char *path;
+} FolderPath;
+
+typedef struct {
+    FolderPath *items;
+    size_t length;
+    size_t capacity;
+} FolderPaths;
+
+static void folder_paths_add(FolderPaths *paths, uint32_t id, const char *path) {
+    if (paths->length == paths->capacity) {
+        size_t next = paths->capacity == 0 ? 16 : paths->capacity * 2;
+        FolderPath *grown = realloc(paths->items, next * sizeof(FolderPath));
+        if (grown == NULL) return;
+        paths->items = grown;
+        paths->capacity = next;
+    }
+    char *copy = strdup(path);
+    if (copy == NULL) return;
+    paths->items[paths->length].id = id;
+    paths->items[paths->length].path = copy;
+    paths->length++;
+}
+
+static void collect_folder_paths(LIBMTP_folder_t *folder, const char *parent, FolderPaths *paths) {
+    for (; folder != NULL; folder = folder->sibling) {
+        size_t length = strlen(parent) + strlen(folder->name) + 2;
+        char *path = malloc(length);
+        if (path == NULL) return;
+        snprintf(path, length, "%s/%s", parent, folder->name);
+        folder_paths_add(paths, folder->folder_id, path);
+        collect_folder_paths(folder->child, path, paths);
+        free(path);
+    }
+}
+
+static const char *folder_path_for(const FolderPaths *paths, uint32_t id) {
+    for (size_t i = 0; i < paths->length; i++) {
+        if (paths->items[i].id == id) return paths->items[i].path;
+    }
+    return NULL;
+}
+
+static int is_folder_id(const FolderPaths *paths, uint32_t id) {
+    for (size_t i = 0; i < paths->length; i++) {
+        if (paths->items[i].id == id) return 1;
+    }
+    return 0;
+}
+
+static void folder_paths_free(FolderPaths *paths) {
+    for (size_t i = 0; i < paths->length; i++) free(paths->items[i].path);
+    free(paths->items);
+}
+
+static int is_documents_path(const char *path) {
+    static const char prefix[] = "/documents";
+    size_t length = sizeof(prefix) - 1;
+    if (strncasecmp(path, prefix, length) != 0) return 0;
+    return path[length] == '\0' || path[length] == '/';
+}
+
+static int cmd_library(void) {
+    LIBMTP_mtpdevice_t *dev = open_kindle();
+    if (dev == NULL) return 1;
+
+    LIBMTP_file_t *files = LIBMTP_Get_Filelisting_With_Callback(dev, NULL, NULL);
+    if (files == NULL) {
+        fprintf(stderr, "kindlemtp: file listing failed\n");
+        LIBMTP_Release_Device(dev);
+        return 1;
+    }
+    LIBMTP_folder_t *folders = LIBMTP_Get_Folder_List(dev);
+    if (folders == NULL) {
+        fprintf(stderr, "kindlemtp: folder list is NULL\n");
+        LIBMTP_destroy_file_t(files);
+        LIBMTP_Release_Device(dev);
+        return 1;
+    }
+
+    FolderPaths paths = {0};
+    collect_folder_paths(folders, "", &paths);
+    if (paths.length == 0) {
+        fprintf(stderr, "kindlemtp: no folders\n");
+        LIBMTP_destroy_folder_t(folders);
+        LIBMTP_destroy_file_t(files);
+        LIBMTP_Release_Device(dev);
+        return 1;
+    }
+
+    int has_documents = 0;
+    for (size_t i = 0; i < paths.length; i++) {
+        if (is_documents_path(paths.items[i].path)) {
+            has_documents = 1;
+            break;
+        }
+    }
+    if (!has_documents) {
+        fprintf(stderr, "kindlemtp: documents folder not found\n");
+        folder_paths_free(&paths);
+        LIBMTP_destroy_folder_t(folders);
+        LIBMTP_destroy_file_t(files);
+        LIBMTP_Release_Device(dev);
+        return 1;
+    }
+
+    fputs("{\"files\":[", stdout);
+    int first = 1;
+    for (LIBMTP_file_t *f = files; f != NULL; f = f->next) {
+        if (f->filename == NULL || is_folder_id(&paths, f->item_id)) continue;
+        const char *folder = folder_path_for(&paths, f->parent_id);
+        if (folder == NULL || !is_documents_path(folder)) continue;
+        if (!first) putchar(',');
+        first = 0;
+        fputs("{\"id\":", stdout);
+        char id_text[32];
+        snprintf(id_text, sizeof(id_text), "%u", f->item_id);
+        json_string(id_text);
+        fputs(",\"name\":", stdout);
+        json_string(f->filename);
+        fputs(",\"folder\":", stdout);
+        json_string(folder);
+        printf(",\"size\":%llu,\"modified\":%llu}",
+               (unsigned long long)f->filesize,
+               (unsigned long long)(f->modificationdate > 0 ? f->modificationdate : 0));
+    }
+    fputs("]}\n", stdout);
+
+    folder_paths_free(&paths);
+    LIBMTP_destroy_folder_t(folders);
+    LIBMTP_destroy_file_t(files);
+    LIBMTP_Release_Device(dev);
+    return 0;
+}
+
+static int hex_value(char ch) {
+    if (ch >= '0' && ch <= '9') return ch - '0';
+    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+    return -1;
+}
+
+static char *url_decode(const char *text) {
+    size_t length = strlen(text);
+    char *out = malloc(length + 1);
+    if (out == NULL) return NULL;
+    size_t j = 0;
+    for (size_t i = 0; i < length; i++) {
+        if (text[i] == '%' && i + 2 < length) {
+            int high = hex_value(text[i + 1]);
+            int low = hex_value(text[i + 2]);
+            if (high >= 0 && low >= 0) {
+                out[j++] = (char)((high << 4) | low);
+                i += 2;
+                continue;
+            }
+        }
+        out[j++] = text[i];
+    }
+    out[j] = '\0';
+    return out;
+}
+
+typedef struct {
+    char *id;
+    char *name;
+    char *folder;
+} RemoveTarget;
+
+static char *read_all_stdin(void) {
+    size_t capacity = 4096;
+    size_t length = 0;
+    char *buffer = malloc(capacity);
+    if (buffer == NULL) return NULL;
+    for (;;) {
+        if (length + 1 >= capacity) {
+            size_t next = capacity * 2;
+            char *grown = realloc(buffer, next);
+            if (grown == NULL) {
+                free(buffer);
+                return NULL;
+            }
+            buffer = grown;
+            capacity = next;
+        }
+        size_t got = fread(buffer + length, 1, capacity - length - 1, stdin);
+        length += got;
+        if (got == 0) break;
+    }
+    buffer[length] = '\0';
+    return buffer;
+}
+
+static int cmd_remove(void) {
+    char *input = read_all_stdin();
+    if (input == NULL) {
+        fprintf(stderr, "kindlemtp: failed to read targets\n");
+        return 1;
+    }
+
+    RemoveTarget *targets = NULL;
+    size_t target_count = 0;
+    size_t target_capacity = 0;
+    char *save = NULL;
+    for (char *line = strtok_r(input, "\n", &save); line != NULL;
+         line = strtok_r(NULL, "\n", &save)) {
+        size_t line_length = strlen(line);
+        if (line_length > 0 && line[line_length - 1] == '\r') line[line_length - 1] = '\0';
+        if (line[0] == '\0') continue;
+        char *first = line;
+        char *tab1 = strchr(first, '\t');
+        if (tab1 == NULL) continue;
+        *tab1 = '\0';
+        char *second = tab1 + 1;
+        char *tab2 = strchr(second, '\t');
+        if (tab2 == NULL) continue;
+        *tab2 = '\0';
+        char *third = tab2 + 1;
+        if (target_count == target_capacity) {
+            size_t next = target_capacity == 0 ? 16 : target_capacity * 2;
+            RemoveTarget *grown = realloc(targets, next * sizeof(RemoveTarget));
+            if (grown == NULL) break;
+            targets = grown;
+            target_capacity = next;
+        }
+        targets[target_count].id = url_decode(first);
+        targets[target_count].name = url_decode(second);
+        targets[target_count].folder = url_decode(third);
+        target_count++;
+    }
+
+    if (target_count == 0) {
+        free(input);
+        return 0;
+    }
+
+    LIBMTP_mtpdevice_t *dev = open_kindle();
+    if (dev == NULL) {
+        for (size_t i = 0; i < target_count; i++) {
+            free(targets[i].id); free(targets[i].name); free(targets[i].folder);
+        }
+        free(targets);
+        free(input);
+        return 1;
+    }
+
+    LIBMTP_file_t *files = LIBMTP_Get_Filelisting_With_Callback(dev, NULL, NULL);
+    LIBMTP_folder_t *folders = LIBMTP_Get_Folder_List(dev);
+    FolderPaths paths = {0};
+    if (folders != NULL) collect_folder_paths(folders, "", &paths);
+    const char **results = calloc(target_count, sizeof(const char *));
+    if (results == NULL) {
+        folder_paths_free(&paths);
+        if (folders != NULL) LIBMTP_destroy_folder_t(folders);
+        if (files != NULL) LIBMTP_destroy_file_t(files);
+        LIBMTP_Release_Device(dev);
+        for (size_t i = 0; i < target_count; i++) {
+            free(targets[i].id); free(targets[i].name); free(targets[i].folder);
+        }
+        free(targets);
+        free(input);
+        return 1;
+    }
+
+    for (size_t i = 0; i < target_count; i++) {
+        const char *status = "failed";
+        RemoveTarget *target = &targets[i];
+        uint32_t wanted = (uint32_t)strtoul(target->id ? target->id : "", NULL, 10);
+        if (wanted != 0 && files != NULL) {
+            LIBMTP_file_t *found = NULL;
+            for (LIBMTP_file_t *f = files; f != NULL; f = f->next) {
+                if (f->item_id == wanted) {
+                    found = f;
+                    break;
+                }
+            }
+            if (found == NULL) {
+                status = "not_found";
+            } else {
+                const char *folder = folder_path_for(&paths, found->parent_id);
+                int same_name = found->filename != NULL && target->name != NULL
+                    && strcmp(found->filename, target->name) == 0;
+                int same_folder = folder != NULL && target->folder != NULL
+                    && strcmp(folder, target->folder) == 0;
+                if (!same_name || !same_folder) {
+                    status = "mismatch";
+                } else if (LIBMTP_Delete_Object(dev, found->item_id) == 0) {
+                    status = "deleted";
+                } else {
+                    // Kindle 有时删完对象仍返回错误；先记下，批量结束后在同一
+                    // 会话里重新列一次文件确认，避免界面报失败但刷新后书已不见。
+                    status = "delete_error";
+                }
+            }
+        }
+        results[i] = status;
+    }
+
+    int has_uncertain = 0;
+    for (size_t i = 0; i < target_count; i++) {
+        if (results[i] != NULL && strcmp(results[i], "delete_error") == 0) {
+            has_uncertain = 1;
+            break;
+        }
+    }
+    if (has_uncertain) {
+        LIBMTP_file_t *fresh = LIBMTP_Get_Filelisting_With_Callback(dev, NULL, NULL);
+        if (fresh != NULL) {
+            for (size_t i = 0; i < target_count; i++) {
+                if (results[i] == NULL || strcmp(results[i], "delete_error") != 0) continue;
+                uint32_t wanted = (uint32_t)strtoul(
+                    targets[i].id ? targets[i].id : "", NULL, 10);
+                int still_present = 0;
+                for (LIBMTP_file_t *f = fresh; f != NULL; f = f->next) {
+                    if (f->item_id == wanted) {
+                        still_present = 1;
+                        break;
+                    }
+                }
+                results[i] = still_present ? "failed" : "deleted";
+            }
+            LIBMTP_destroy_file_t(fresh);
+        }
+    }
+
+    for (size_t i = 0; i < target_count; i++) {
+        const char *status = results[i] == NULL ? "failed" : results[i];
+        if (strcmp(status, "delete_error") == 0) status = "failed";
+        puts(status);
+    }
+    // 新调用方按带序号的标记行解析；先输出无前缀状态，兼容仍在前台运行的
+    // 旧 sidecar（它只按顺序读取前 N 行）。
+    for (size_t i = 0; i < target_count; i++) {
+        const char *status = results[i] == NULL ? "failed" : results[i];
+        if (strcmp(status, "delete_error") == 0) status = "failed";
+        printf("__kindlemtp_remove__\t%zu\t%s\n", i, status);
+    }
+    fflush(stdout);
+
+    free(results);
+    folder_paths_free(&paths);
+    if (folders != NULL) LIBMTP_destroy_folder_t(folders);
+    if (files != NULL) LIBMTP_destroy_file_t(files);
+    LIBMTP_Release_Device(dev);
+    for (size_t i = 0; i < target_count; i++) {
+        free(targets[i].id); free(targets[i].name); free(targets[i].folder);
+    }
+    free(targets);
+    free(input);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc >= 4 && strcmp(argv[1], "send") == 0) {
         return cmd_send(argv[2], argv[3]);
@@ -308,12 +689,20 @@ int main(int argc, char **argv) {
     if (argc >= 3 && strcmp(argv[1], "rm") == 0) {
         return cmd_rm(argv[2], argc >= 4 && strcmp(argv[3], "-r") == 0);
     }
+    if (argc >= 2 && strcmp(argv[1], "library") == 0) {
+        return cmd_library();
+    }
+    if (argc >= 2 && strcmp(argv[1], "remove") == 0) {
+        return cmd_remove();
+    }
     fprintf(stderr,
             "usage:\n"
             "  kindlemtp send <local file> <remote folder, e.g. /documents>\n"
             "  kindlemtp list\n"
             "  kindlemtp folders\n"
             "  kindlemtp rm <id> [-r]\n"
-            "  kindlemtp get <id> <output file>\n");
+            "  kindlemtp get <id> <output file>\n"
+            "  kindlemtp library\n"
+            "  kindlemtp remove            (targets on stdin)\n");
     return 2;
 }

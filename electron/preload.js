@@ -55,6 +55,9 @@ ipcRenderer.on('sidecar-exit', (_event, data) => {
 ipcRenderer.on('sidecar-failed', (_event, data) => {
   for (const h of listeners.get('sidecar-failed') || []) h(data);
 });
+ipcRenderer.on('global-settings-changed', (_event, data) => {
+  for (const h of listeners.get('global-settings-changed') || []) h(data);
+});
 
 contextBridge.exposeInMainWorld('kindle', {
   // 主进程在创建窗口时同步下发的初始主题，页面首帧前即可使用。
@@ -64,6 +67,7 @@ contextBridge.exposeInMainWorld('kindle', {
   call: (cmd, args) => ipcRenderer.invoke('sidecar-call', { cmd, args }),
   loadSettings: () => ipcRenderer.invoke('settings-load'),
   saveSettings: (partial) => ipcRenderer.invoke('settings-save', partial),
+  openSettings: () => ipcRenderer.invoke('open-settings-window'),
   pickFiles: (options) => ipcRenderer.invoke('pick-files', options),
   pickOutputDir: (options) => ipcRenderer.invoke('pick-output-dir', options),
   pickOutputFile: (opts) => ipcRenderer.invoke('pick-output-file', opts),

@@ -36,6 +36,7 @@
 #include <cstring>
 #include <cwchar>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
@@ -53,8 +54,16 @@ void writeUtf8(HANDLE handle, const std::wstring& text) {
     std::string bytes((size_t)needed, '\0');
     WideCharToMultiByte(CP_UTF8, 0, text.c_str(), (int)text.size(),
                         &bytes[0], needed, nullptr, nullptr);
-    DWORD written = 0;
-    WriteFile(handle, bytes.data(), (DWORD)bytes.size(), &written, nullptr);
+    // 管道的单次写入可能只完成一部分；列表输出可能超过管道缓冲区。
+    size_t offset = 0;
+    while (offset < bytes.size()) {
+        DWORD chunk = (DWORD)std::min<size_t>(bytes.size() - offset, 64 * 1024);
+        DWORD written = 0;
+        if (!WriteFile(handle, bytes.data() + offset, chunk, &written, nullptr) || written == 0) {
+            return;
+        }
+        offset += written;
+    }
 }
 
 void outLine(const std::wstring& text) {
@@ -518,11 +527,332 @@ int cmdSend(const std::wstring& localPath, const std::wstring& remoteFolder) {
     return 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* 设备书籍：library 输出 JSON，remove 从 stdin 读取删除目标             */
+/* ------------------------------------------------------------------ */
+
+std::wstring fromUtf8(const std::string& bytes) {
+    if (bytes.empty()) return L"";
+    int needed = MultiByteToWideChar(CP_UTF8, 0, bytes.data(), (int)bytes.size(), nullptr, 0);
+    if (needed <= 0) return L"";
+    std::wstring text((size_t)needed, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, bytes.data(), (int)bytes.size(), &text[0], needed);
+    return text;
+}
+
+std::wstring jsonQuote(const std::wstring& text) {
+    std::wstring out = L"\"";
+    for (wchar_t ch : text) {
+        switch (ch) {
+            case L'"': out += L"\\\""; break;
+            case L'\\': out += L"\\\\"; break;
+            case L'\b': out += L"\\b"; break;
+            case L'\f': out += L"\\f"; break;
+            case L'\n': out += L"\\n"; break;
+            case L'\r': out += L"\\r"; break;
+            case L'\t': out += L"\\t"; break;
+            default:
+                if (ch < 0x20) {
+                    wchar_t escaped[8] = {0};
+                    swprintf(escaped, 8, L"\\u%04x", (unsigned int)ch);
+                    out += escaped;
+                } else {
+                    out.push_back(ch);
+                }
+        }
+    }
+    out += L"\"";
+    return out;
+}
+
+bool endsWithNoCase(const std::wstring& text, const std::wstring& suffix) {
+    if (text.size() < suffix.size()) return false;
+    std::wstring tail = text.substr(text.size() - suffix.size());
+    return _wcsicmp(tail.c_str(), suffix.c_str()) == 0;
+}
+
+struct DocFile {
+    std::wstring id;
+    std::wstring name;
+    std::wstring folder;
+    unsigned long long size = 0;
+};
+
+bool collectDocs(IPortableDeviceContent* content, IPortableDeviceProperties* properties,
+                 const std::wstring& parentId, const std::wstring& folder,
+                 int depth, std::vector<DocFile>& files) {
+    if (depth < 0) return true;
+    ComPtr<IEnumPortableDeviceObjectIDs> enumerator;
+    HRESULT hr = content->EnumObjects(0, parentId.c_str(), nullptr, enumerator.GetAddressOf());
+    if (FAILED(hr)) return false;
+
+    while (hr == S_OK) {
+        PWSTR ids[16] = {nullptr};
+        DWORD fetched = 0;
+        hr = enumerator->Next(16, ids, &fetched);
+        if (FAILED(hr)) return false;
+        for (DWORD i = 0; i < fetched; i++) {
+            PWSTR rawChild = ids[i];
+            ids[i] = nullptr;
+            if (rawChild == nullptr) continue;
+            std::wstring childId(rawChild);
+            CoTaskMemFree(rawChild);
+
+            std::wstring name;
+            GUID contentType = GUID_NULL;
+            if (!getObjectNameAndType(properties, childId, name, contentType)) continue;
+            if (isContainer(contentType)) {
+                if (name.empty() || name[0] == L'.' || endsWithNoCase(name, L".sdr")) continue;
+                collectDocs(content, properties, childId, folder + L"/" + name, depth - 1, files);
+                continue;
+            }
+            if (name.empty() || name[0] == L'.') continue;
+
+            DocFile file;
+            file.id = childId;
+            file.name = name;
+            file.folder = folder;
+
+            ComPtr<IPortableDeviceValues> values;
+            if (SUCCEEDED(properties->GetValues(childId.c_str(), nullptr, values.GetAddressOf()))
+                && values) {
+                ULONGLONG size = 0;
+                if (SUCCEEDED(values->GetUnsignedLargeIntegerValue(WPD_OBJECT_SIZE, &size))) {
+                    file.size = (unsigned long long)size;
+                }
+            }
+            files.push_back(file);
+        }
+        if (fetched == 0) break;
+    }
+    return true;
+}
+
+bool findDocsRoot(IPortableDeviceContent* content, IPortableDeviceProperties* properties,
+                  std::wstring& folderId) {
+    folderId = findFolder(content, properties, WPD_DEVICE_OBJECT_ID, L"documents", 4);
+    return !folderId.empty();
+}
+
+int cmdLibrary() {
+    std::vector<DeviceInfo> devices;
+    HRESULT hr = listKindles(devices);
+    if (FAILED(hr) || devices.empty()) {
+        if (FAILED(hr)) printHr(L"kindlemtp: failed to enumerate portable devices", hr);
+        else errLine(L"kindlemtp: no Kindle devices found");
+        return 1;
+    }
+    ComPtr<IPortableDevice> device;
+    hr = openKindle(devices[0].id, device);
+    if (FAILED(hr)) {
+        printHr(L"kindlemtp: failed to open device", hr);
+        return 1;
+    }
+    ComPtr<IPortableDeviceContent> content;
+    hr = device->Content(content.GetAddressOf());
+    if (FAILED(hr)) {
+        printHr(L"kindlemtp: failed to get device content", hr);
+        return 1;
+    }
+    ComPtr<IPortableDeviceProperties> properties;
+    hr = content->Properties(properties.GetAddressOf());
+    if (FAILED(hr)) {
+        printHr(L"kindlemtp: failed to get device properties", hr);
+        return 1;
+    }
+
+    std::wstring docsId;
+    if (!findDocsRoot(content.Get(), properties.Get(), docsId)) {
+        errLine(L"kindlemtp: documents folder not found");
+        return 1;
+    }
+    std::vector<DocFile> files;
+    if (!collectDocs(content.Get(), properties.Get(), docsId, L"/documents", 8, files)) {
+        errLine(L"kindlemtp: failed to enumerate documents");
+        return 1;
+    }
+
+    std::wstring json = L"{\"files\":[";
+    for (size_t i = 0; i < files.size(); i++) {
+        if (i > 0) json += L",";
+        json += L"{\"id\":";
+        json += jsonQuote(files[i].id);
+        json += L",\"name\":";
+        json += jsonQuote(files[i].name);
+        json += L",\"folder\":";
+        json += jsonQuote(files[i].folder);
+        json += L",\"size\":" + std::to_wstring(files[i].size);
+        json += L",\"modified\":0}";
+    }
+    json += L"]}";
+    outLine(json);
+    return 0;
+}
+
+int hexDigit(char ch) {
+    if (ch >= '0' && ch <= '9') return ch - '0';
+    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+    return -1;
+}
+
+std::string percentDecode(const std::string& text) {
+    std::string out;
+    out.reserve(text.size());
+    for (size_t i = 0; i < text.size(); i++) {
+        if (text[i] == '%' && i + 2 < text.size()) {
+            int high = hexDigit(text[i + 1]);
+            int low = hexDigit(text[i + 2]);
+            if (high >= 0 && low >= 0) {
+                out.push_back((char)((high << 4) | low));
+                i += 2;
+                continue;
+            }
+        }
+        out.push_back(text[i]);
+    }
+    return out;
+}
+
+std::string readAllStdin() {
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    std::string bytes;
+    char buffer[8192];
+    DWORD got = 0;
+    while (ReadFile(input, buffer, sizeof(buffer), &got, nullptr) && got > 0) {
+        bytes.append(buffer, got);
+    }
+    return bytes;
+}
+
+struct RemoveTarget {
+    std::wstring id;
+    std::wstring name;
+    std::wstring folder;
+};
+
+int cmdRemove() {
+    std::string raw = readAllStdin();
+    std::vector<RemoveTarget> targets;
+    size_t start = 0;
+    while (start < raw.size()) {
+        size_t end = raw.find('\n', start);
+        if (end == std::string::npos) end = raw.size();
+        std::string line = raw.substr(start, end - start);
+        start = end + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+        size_t tab1 = line.find('\t');
+        if (tab1 == std::string::npos) continue;
+        size_t tab2 = line.find('\t', tab1 + 1);
+        if (tab2 == std::string::npos) continue;
+        RemoveTarget target;
+        target.id = fromUtf8(percentDecode(line.substr(0, tab1)));
+        target.name = fromUtf8(percentDecode(line.substr(tab1 + 1, tab2 - tab1 - 1)));
+        target.folder = fromUtf8(percentDecode(line.substr(tab2 + 1)));
+        targets.push_back(target);
+    }
+    if (targets.empty()) return 0;
+
+    std::vector<DeviceInfo> devices;
+    HRESULT hr = listKindles(devices);
+    if (FAILED(hr) || devices.empty()) {
+        if (FAILED(hr)) printHr(L"kindlemtp: failed to enumerate portable devices", hr);
+        else errLine(L"kindlemtp: no Kindle devices found");
+        return 1;
+    }
+    ComPtr<IPortableDevice> device;
+    hr = openKindle(devices[0].id, device);
+    if (FAILED(hr)) {
+        printHr(L"kindlemtp: failed to open device", hr);
+        return 1;
+    }
+    ComPtr<IPortableDeviceContent> content;
+    hr = device->Content(content.GetAddressOf());
+    if (FAILED(hr)) {
+        printHr(L"kindlemtp: failed to get device content", hr);
+        return 1;
+    }
+    ComPtr<IPortableDeviceProperties> properties;
+    hr = content->Properties(properties.GetAddressOf());
+    if (FAILED(hr)) {
+        printHr(L"kindlemtp: failed to get device properties", hr);
+        return 1;
+    }
+    std::wstring docsId;
+    if (!findDocsRoot(content.Get(), properties.Get(), docsId)) {
+        errLine(L"kindlemtp: documents folder not found");
+        return 1;
+    }
+    std::vector<DocFile> files;
+    if (!collectDocs(content.Get(), properties.Get(), docsId, L"/documents", 8, files)) {
+        errLine(L"kindlemtp: failed to enumerate documents");
+        return 1;
+    }
+    std::unordered_map<std::wstring, size_t> byId;
+    for (size_t i = 0; i < files.size(); i++) byId[files[i].id] = i;
+
+    std::vector<const wchar_t*> statuses(targets.size(), L"failed");
+    for (size_t index = 0; index < targets.size(); index++) {
+        const auto& target = targets[index];
+        const wchar_t* status = L"failed";
+        auto found = byId.find(target.id);
+        if (found == byId.end()) {
+            status = L"not_found";
+        } else {
+            const DocFile& file = files[found->second];
+            if (file.name != target.name || file.folder != target.folder) {
+                status = L"mismatch";
+            } else {
+                ComPtr<IPortableDevicePropVariantCollection> results;
+                hr = content->Delete(0, file.id.c_str(), results.GetAddressOf());
+                if (SUCCEEDED(hr)) status = L"deleted";
+                else status = L"delete_error";
+            }
+        }
+        statuses[index] = status;
+    }
+
+    bool uncertain = false;
+    for (const wchar_t* status : statuses) {
+        if (_wcsicmp(status, L"delete_error") == 0) {
+            uncertain = true;
+            break;
+        }
+    }
+    if (uncertain) {
+        files.clear();
+        byId.clear();
+        if (collectDocs(content.Get(), properties.Get(), docsId, L"/documents", 8, files)) {
+            for (size_t i = 0; i < files.size(); i++) byId[files[i].id] = i;
+            for (size_t i = 0; i < targets.size(); i++) {
+                if (_wcsicmp(statuses[i], L"delete_error") != 0) continue;
+                statuses[i] = byId.find(targets[i].id) == byId.end() ? L"deleted" : L"failed";
+            }
+        }
+    }
+
+    for (size_t i = 0; i < statuses.size(); i++) {
+        const wchar_t* status = _wcsicmp(statuses[i], L"delete_error") == 0
+            ? L"failed" : statuses[i];
+        outLine(status);
+    }
+    // 先输出无前缀状态，兼容仍在运行的旧 sidecar；带序号的标记行供新版本解析。
+    for (size_t i = 0; i < statuses.size(); i++) {
+        const wchar_t* status = _wcsicmp(statuses[i], L"delete_error") == 0
+            ? L"failed" : statuses[i];
+        outLine(L"__kindlemtp_remove__\t" + std::to_wstring(i) + L"\t" + status);
+    }
+    return 0;
+}
+
 void usage() {
     errLine(
         L"usage:\n"
         L"  kindlemtp detect\n"
-        L"  kindlemtp send <local file> <remote folder, e.g. /documents>");
+        L"  kindlemtp send <local file> <remote folder, e.g. /documents>\n"
+        L"  kindlemtp library\n"
+        L"  kindlemtp remove            (targets on stdin)");
 }
 
 }  // namespace
@@ -539,6 +869,10 @@ int wmain(int argc, wchar_t** argv) {
         code = cmdDetect();
     } else if (argc >= 4 && _wcsicmp(argv[1], L"send") == 0) {
         code = cmdSend(argv[2], argv[3]);
+    } else if (argc >= 2 && _wcsicmp(argv[1], L"library") == 0) {
+        code = cmdLibrary();
+    } else if (argc >= 2 && _wcsicmp(argv[1], L"remove") == 0) {
+        code = cmdRemove();
     } else {
         usage();
     }

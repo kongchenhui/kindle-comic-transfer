@@ -11,18 +11,49 @@
   flex-direction: row;
   flex: 1;
   min-width: 0;
+  height: 100%;
+  align-items: center;
   overflow-x: auto;
+  overflow-y: hidden;
   gap: var(--space-2);
 
   .queue-item {
     min-width: 200px;
     max-width: 260px;
     flex-shrink: 0;
+    padding: 4px var(--space-2);
   }
 
   .queue-empty {
     color: var(--color-muted-foreground);
     font-size: 12px;
+  }
+
+  // 底栏里的队列项保持两行：名称与状态同一行，下面是进度条。
+  // 状态文本再长也截断，避免撑高固定的底栏。
+  .queue-item-main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'name meta'
+      'progress progress';
+    gap: 2px var(--space-2);
+  }
+
+  .queue-name {
+    grid-area: name;
+  }
+
+  .queue-meta {
+    grid-area: meta;
+    max-width: 120px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .progress {
+    grid-area: progress;
   }
 }
 

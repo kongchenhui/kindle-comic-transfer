@@ -157,6 +157,59 @@ export interface TransferResult {
   error?: string;
 }
 
+export interface DeviceBook {
+  id: string;
+  name: string;
+  format: string;
+  size: number;
+  modified: number | null;
+  location: string;
+}
+
+export interface DeviceBookDevice {
+  kind: 'mounted' | 'mtp';
+  name: string;
+}
+
+export type DeviceLibraryErrorCode =
+  | 'device_not_connected'
+  | 'device_busy'
+  | 'helper_unavailable'
+  | 'helper_outdated'
+  | 'stale_snapshot'
+  | 'device_changed'
+  | 'invalid_request'
+  | 'read_failed'
+  | 'delete_failed';
+
+export type DeviceLibraryResult =
+  | {
+      ok: true;
+      snapshot: string;
+      device: DeviceBookDevice;
+      books: DeviceBook[];
+      total: number;
+      total_size: number;
+      truncated: boolean;
+      scanned_at: number;
+    }
+  | { ok: false; code: DeviceLibraryErrorCode | string; detail?: string };
+
+export interface DeviceDeleteFailure {
+  id: string;
+  code: string;
+  detail?: string;
+}
+
+export type DeviceDeleteResult =
+  | {
+      ok: true;
+      deleted: string[];
+      gone: string[];
+      failed: DeviceDeleteFailure[];
+    }
+  | { ok: false; code: DeviceLibraryErrorCode | string; detail?: string };
+
 export interface QueueAddItem {
   id: string;
   name: string;
@@ -182,6 +235,17 @@ export interface SettingsSaveResult {
   ok: boolean;
   error?: string;
 }
+
+export interface GlobalSettings {
+  language: LanguageCode;
+  theme: ThemeName;
+}
+
+export type GlobalSettingsPatch = Partial<GlobalSettings>;
+
+export type GlobalSettingsSaveResult =
+  | { ok: true; settings: GlobalSettings }
+  | { ok: false; error?: string };
 
 /** 持久化到 userData/settings.json 的字段（language/theme 由渲染层校验）。 */
 export interface RendererSettings {
@@ -222,7 +286,9 @@ export interface SettingsLoadResult extends StoredSettings {
   configFile?: string;
 }
 
-export type SettingsPatch = Partial<RendererSettings>;
+/** 主窗口只负责转换和工作区字段；语言、主题由独立窗口独占写入。 */
+export type ConversionSettings = Omit<RendererSettings, 'language' | 'theme'>;
+export type SettingsPatch = Partial<ConversionSettings>;
 
 export interface SidecarProgressEvent {
   event: 'progress';
@@ -267,6 +333,11 @@ export interface SidecarCommandMap {
   detect_kindle: { args: undefined; result: DetectResult };
   probe: { args: { path: string }; result: ProbeResult };
   scan: { args: { path: string }; result: ScanResult };
+  list_device_books: { args: undefined; result: DeviceLibraryResult };
+  delete_device_books: {
+    args: { snapshot: string; ids: string[] };
+    result: DeviceDeleteResult;
+  };
   preview: {
     args: { job: ConversionJob; page: number };
     result: PreviewResult;
@@ -289,6 +360,7 @@ export interface KindleEventMap {
   'transfer-result': { id: string } & TransferResult;
   'sidecar-exit': { code: number };
   'sidecar-failed': { message: string };
+  'global-settings-changed': GlobalSettings;
 }
 
 /** preload 暴露的安全桥；只增加可选参数，不移除或改名已有方法。 */
@@ -305,6 +377,7 @@ export interface KindleBridge {
   ): Promise<SidecarCommandMap[C]['result']>;
   loadSettings(): Promise<SettingsLoadResult>;
   saveSettings(partial: SettingsPatch): Promise<SettingsSaveResult>;
+  openSettings(): Promise<{ ok: boolean }>;
   pickFiles(options?: PickFilesOptions): Promise<string[]>;
   pickOutputDir(options?: PickOutputDirOptions): Promise<string | null>;
   pickOutputFile(opts: { defaultName: string; format: string }): Promise<string | null>;
@@ -318,4 +391,14 @@ export interface KindleBridge {
     channel: K,
     handler: (payload: KindleEventMap[K]) => void,
   ): () => void;
+}
+
+/** 设置窗口专用桥；与主窗口桥隔离，不提供设备/队列/文件能力。 */
+export interface SettingsBridge {
+  initialTheme: ThemeName;
+  initialResolvedTheme: 'dark' | 'light';
+  initialPlatform: 'darwin' | 'win32' | 'linux';
+  load(): Promise<GlobalSettings>;
+  save(partial: GlobalSettingsPatch): Promise<GlobalSettingsSaveResult>;
+  onChange(handler: (settings: GlobalSettings) => void): () => void;
 }

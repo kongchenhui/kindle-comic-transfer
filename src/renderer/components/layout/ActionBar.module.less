@@ -2,19 +2,23 @@
   display: flex;
   align-items: center;
   gap: var(--space-4);
-  min-height: 60px;
-  padding: var(--space-2) var(--space-4);
+  // 固定高度：队列项出现、状态文字或进度变化都不能把底栏顶高。
+  height: 60px;
+  padding: 0 var(--space-4);
   border-top: 1px solid var(--color-border);
   background: var(--color-card);
   flex-shrink: 0;
+  overflow: hidden;
 }
 
 .actionbar-queue {
   flex: 1;
   min-width: 0;
+  height: 100%;
   display: flex;
   align-items: center;
   gap: var(--space-3);
+  overflow: hidden;
 }
 
 .actionbar-label {

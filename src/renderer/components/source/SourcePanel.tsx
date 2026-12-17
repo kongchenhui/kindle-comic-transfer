@@ -16,7 +16,7 @@ export function SourcePanel() {
   } = useWorkspace();
 
   return (
-    <Panel title={t('source.panelTitle')}>
+    <Panel title={t('source.panelTitle')} className={styles.sourcePanel}>
       <Dropzone />
       <div className={styles.sourceActions}>
         <button
