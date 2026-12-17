@@ -4,6 +4,8 @@ name: PR
 #   * 渲染层类型检查与构建
 #   * sidecar 测试（Linux / macOS / Windows）
 #   * 三个平台的构建链路：PyInstaller sidecar、MTP 助手、自带 7-Zip
+# PR 只改文档、前端等不涉及 sidecar 的代码时，Linux / macOS / Windows
+# 三个 sidecar 任务统一跳过。
 on:
   pull_request:
   push:
@@ -19,6 +21,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: 检测改动范围
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sidecar: ${{ steps.filter.outputs.sidecar }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - id: filter
+        name: 判断是否涉及 sidecar
+        shell: bash
+        run: |
+          set -euo pipefail
+          sidecar=true
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+            if git cat-file -e "$base^{commit}" 2>/dev/null; then
+              changed=$(git diff --name-only "$base"...HEAD)
+              printf 'changed files:\n%s\n' "$changed"
+              sidecar=false
+              if printf '%s\n' "$changed" | grep -Eq '^(sidecar/|scripts/|\.github/|package\.json$|package-lock\.json$)'; then
+                sidecar=true
+              fi
+            fi
+          fi
+          echo "sidecar=$sidecar" >> "$GITHUB_OUTPUT"
+
   renderer:
     name: 渲染层构建
     runs-on: ubuntu-latest
@@ -39,6 +71,8 @@ jobs:
 
   sidecar:
     name: sidecar · ${{ matrix.name }}
+    needs: changes
+    if: needs.changes.outputs.sidecar == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
