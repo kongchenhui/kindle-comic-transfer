@@ -263,6 +263,10 @@ npm run dev         # 仅启动渲染层开发服务器
   `dark|light` 通过 `additionalArguments` 交给 preload；`src/index.html` 的内联脚本在首帧前
   写入 `<html data-theme>`，窗口 `backgroundColor` 也取同一主题的 `--color-background`。
 - Windows/Linux 隐藏原生标题栏，顶栏自绘并作为拖拽区域；窗口控制按钮通过 `titleBarOverlay` 叠在顶栏内并避开安全区，`electron/main.js` 的 `applyWindowTheme` 会在启动、切换主题和跟随系统变化时同步窗口底色与 overlay 颜色/前景色。Windows/Linux 菜单栏已移除（macOS 保留最小的应用/编辑/窗口菜单以维持快捷键）。
+- 主窗口与设置窗口的位置、大小和显示状态使用 Electron 45 内置的
+  `windowStatePersistence` 记忆（窗口 `name` 分别为 `kindle-main` / `kindle-settings`），
+  保存在应用数据目录的 `Local State` 中，重启后自动恢复；几何越出屏幕时由 Electron
+  夹回可见区域。设置窗口只恢复位置和大小，不恢复最大化状态。
 - 语言和主题与原有设置一起保存在 `settings.json`（`language`、`theme` 字段），
   `electron/main.js` 的 `DEFAULT_SETTINGS` 白名单已扩展；旧配置文件缺少这两个字段时
   自动使用默认值。

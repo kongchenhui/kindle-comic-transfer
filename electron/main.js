@@ -514,6 +514,10 @@ function createWindow() {
     height: 860,
     minWidth: 1024,
     minHeight: 680,
+    // Electron 45 内置窗口几何记忆：位置、大小、最大化/全屏状态恢复，
+    // 超出屏幕范围时自动夹回可见区域。name 在本次应用运行内必须唯一。
+    name: 'kindle-main',
+    windowStatePersistence: true,
     title: 'Kindle 漫画传输',
     backgroundColor: WINDOW_BACKGROUND[resolvedTheme],
   };
@@ -565,6 +569,12 @@ function createSettingsWindow() {
     height: 430,
     minWidth: 480,
     minHeight: 360,
+    center: true,
+    name: 'kindle-settings',
+    // 设置窗口只记忆位置和大小，不恢复最大化/全屏状态。
+    windowStatePersistence: { displayMode: false },
+    maximizable: false,
+    fullscreenable: false,
     title: '设置',
     backgroundColor: WINDOW_BACKGROUND[resolvedTheme],
   };
@@ -590,7 +600,6 @@ function createSettingsWindow() {
   });
 
   settingsWindow.loadFile(path.join(__dirname, '..', 'dist', 'settings.html'));
-  settingsWindow.center();
   settingsWindow.on('closed', () => {
     settingsWindow = null;
   });
