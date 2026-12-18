@@ -13,6 +13,8 @@ let requestSeq = 0;
 const pending = new Map();
 const queue = [];
 let running = null;
+// 仅供截图/冒烟调试：窗口在后台渲染，不显示、不抢焦点。
+const HEADLESS = process.argv.includes('--headless');
 
 // --------------------------------------------------------------------------
 // 配置持久化
@@ -43,19 +45,19 @@ const CONVERSION_SETTING_KEYS = new Set([
 // 与 styles/themes/*.less 里的 --color-background 保持一致，
 // 避免窗口显示到首帧渲染前露出另一种主题的底色。
 const WINDOW_BACKGROUND = {
-  dark: '#0f172a',
-  light: '#f8fafc',
+  dark: '#09090b',
+  light: '#fafafa',
 };
 
 // 与 TopBar.module.less 的顶栏（--color-card）保持一致，并设置窗口控制按钮的
 // 前景色，让 Windows/Linux 的系统标题栏区域跟随主题。高度与顶栏一致。
 const TOPBAR_BACKGROUND = {
-  dark: '#111827',
+  dark: '#18181b',
   light: '#ffffff',
 };
 const TOPBAR_SYMBOL = {
-  dark: '#f8fafc',
-  light: '#0f172a',
+  dark: '#fafafa',
+  light: '#18181b',
 };
 const TOPBAR_HEIGHT = 52;
 
@@ -346,8 +348,14 @@ function handleSidecarEvent(msg) {
   if (!mainWindow) return;
   mainWindow.webContents.send('sidecar-event', msg);
 
-  // 传输进度：此时 running 就是正在自动传输的那个队列项
-  if (msg.event === 'transfer-progress' && running) {
+  // 传输进度：此时 running 就是正在自动传输的那个队列项。
+  // 带 transfer_id 的是「原始数据」页的直传，进度只通过 sidecar-event
+  // 发给页面，不能算到正在转换/传输的队列项头上。
+  if (
+    msg.event === 'transfer-progress' &&
+    running &&
+    !(msg.data && msg.data.transfer_id)
+  ) {
     mainWindow.webContents.send('transfer-progress', {
       id: running.id,
       ...(msg.data || {}),
@@ -447,6 +455,77 @@ ipcMain.handle('pick-files', async (_event, options = {}) => {
   return result.canceled ? [] : result.filePaths;
 });
 
+ipcMain.handle('pick-transfer-files', async (_event, options = {}) => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: options.title || '选择要传输的文件',
+    properties: ['openFile', 'multiSelections'],
+    filters: [
+      {
+        name: '电子书与漫画',
+        extensions: [
+          'kfx', 'azw3', 'azw', 'mobi', 'pdf', 'epub', 'txt',
+          'cbz', 'cbr', 'cb7', 'zip', 'rar', '7z',
+        ],
+      },
+      { name: '所有文件', extensions: ['*'] },
+    ],
+  });
+  return result.canceled ? [] : result.filePaths;
+});
+
+// 原始数据页只传输已存在的普通文件，不在这里做格式解析；
+// 目录交给渲染层给出明确提示，避免把整个文件夹误当成文件传给设备。
+ipcMain.handle('inspect-files', async (_event, paths) => {
+  if (!Array.isArray(paths)) return { files: [], rejected: [] };
+  const unique = [];
+  const seen = new Set();
+  for (const item of paths) {
+    if (typeof item !== 'string' || !item || seen.has(item)) continue;
+    seen.add(item);
+    unique.push(item);
+  }
+
+  const inspected = await Promise.all(
+    unique.map(async (filePath) => {
+      try {
+        const info = await fs.promises.stat(filePath);
+        if (!info.isFile()) {
+          return {
+            rejected: {
+              path: filePath,
+              name: path.basename(filePath),
+              reason: 'not_file',
+            },
+          };
+        }
+        return {
+          file: {
+            path: filePath,
+            name: path.basename(filePath),
+            size: info.size,
+          },
+        };
+      } catch (err) {
+        return {
+          rejected: {
+            path: filePath,
+            name: path.basename(filePath),
+            reason: err && err.code === 'ENOENT' ? 'not_found' : 'stat_failed',
+          },
+        };
+      }
+    })
+  );
+
+  const files = [];
+  const rejected = [];
+  for (const entry of inspected) {
+    if (entry.file) files.push(entry.file);
+    else if (entry.rejected) rejected.push(entry.rejected);
+  }
+  return { files, rejected };
+});
+
 ipcMain.handle('pick-output-dir', async (_event, options = {}) => {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: options.title || '选择输出目录',
@@ -521,6 +600,7 @@ function createWindow() {
   const resolvedTheme = resolveTheme(themePreference);
 
   const windowOptions = {
+    show: !HEADLESS,
     width: 1280,
     height: 860,
     minWidth: 1024,

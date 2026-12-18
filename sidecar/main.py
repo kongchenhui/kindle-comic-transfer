@@ -645,6 +645,17 @@ def _transfer_locked(args: dict) -> dict:
     """
     files = args["files"]
     destination = args.get("destination", "documents")
+    transfer_id = args.get("id")
+    if not isinstance(transfer_id, str) or not transfer_id:
+        transfer_id = None
+    total_files = len(files)
+
+    def progress(data: dict) -> None:
+        # 界面直传的请求带 id：事件带上它，主进程就能把它与转换队列的
+        # 自动传输区分开，避免进度串到别的任务上。
+        if transfer_id is not None:
+            data = {**data, "transfer_id": transfer_id}
+        emit({"event": "transfer-progress", "data": data})
 
     # 先校验文件：不必为了一个不存在的文件去占用 MTP 设备（同一时刻只允许
     # 一个进程访问它，探测会短暂独占）。
@@ -656,10 +667,12 @@ def _transfer_locked(args: dict) -> dict:
     if mounted:
         target = Path(mounted["documents"])
         copied = []
-        for f in files:
+        for index, f in enumerate(files):
             src = Path(f)
             dst = target / src.name
+            progress({"file": src.name, "index": index, "total": total_files, "percent": 0})
             shutil.copy2(src, dst)
+            progress({"file": src.name, "index": index, "total": total_files, "percent": 100})
             copied.append({"file": src.name, "size": dst.stat().st_size})
         return {"ok": True, "method": "mass-storage", "target": str(target), "copied": copied}
 
@@ -688,7 +701,6 @@ def _transfer_locked(args: dict) -> dict:
     # 实测第二次 open session 会失败（PTP_ERROR_IO），libusb 随即重置 USB
     # 接口，设备就退出了传输页。
     copied = []
-    total_files = len(files)
     for index, f in enumerate(files):
         src = Path(f)
         # mtp-sendfile 的第二个参数是「目标文件夹的绝对路径」，不是完整文件路径。
@@ -710,18 +722,18 @@ def _transfer_locked(args: dict) -> dict:
         log(f"[transfer] {Path(command[0]).name} {src.name} ({size_mb:.1f} MB) -> {remote_folder}/")
 
         # 传输开始与进度：helper 每 1% 打一行 Progress，转成事件给界面
-        emit({"event": "transfer-progress", "data": {
+        progress({
             "file": src.name, "index": index, "total": total_files, "percent": 0,
-        }})
+        })
 
         def on_line(line, _name=src.name, _idx=index):
             m = re.search(r"Progress:\s*(\d+)\s+of\s+(\d+)\s*\((\d+)%\)", line)
             if m:
-                emit({"event": "transfer-progress", "data": {
+                progress({
                     "file": _name, "index": _idx, "total": total_files,
                     "percent": int(m.group(3)),
                     "sent": int(m.group(1)), "bytes": int(m.group(2)),
-                }})
+                })
 
         code, out, err = _run_streaming(command, on_line, timeout=1800)
         combined = f"{out}\n{err}"

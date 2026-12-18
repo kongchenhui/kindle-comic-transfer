@@ -6,6 +6,8 @@ import type {
   DeviceLibraryResult,
   DetectResult,
   KindleEventMap,
+  InspectFilesResult,
+  PickTransferFilesOptions,
   PickFilesOptions,
   PickOutputDirOptions,
   PreviewResult,
@@ -15,6 +17,7 @@ import type {
   SettingsLoadResult,
   SettingsPatch,
   SettingsSaveResult,
+  TransferResult,
 } from '../types/kindle';
 
 export function fetchDevices(): Promise<{ devices: import('../types/kindle').DevicePreset[] }> {
@@ -59,6 +62,22 @@ export function saveSettings(partial: SettingsPatch): Promise<SettingsSaveResult
 
 export function pickFiles(options?: PickFilesOptions): Promise<string[]> {
   return getKindleBridge().pickFiles(options);
+}
+
+export function pickTransferFiles(options?: PickTransferFilesOptions): Promise<string[]> {
+  return getKindleBridge().pickTransferFiles(options);
+}
+
+export function inspectFiles(paths: string[]): Promise<InspectFilesResult> {
+  return getKindleBridge().inspectFiles(paths);
+}
+
+export function transferFiles(files: string[], id: string): Promise<TransferResult> {
+  return getKindleBridge().call('transfer', {
+    files,
+    destination: 'documents',
+    id,
+  });
 }
 
 export function pickOutputDir(options?: PickOutputDirOptions): Promise<string | null> {

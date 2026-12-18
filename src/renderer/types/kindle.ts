@@ -227,6 +227,29 @@ export interface PickFilesOptions {
   title?: string;
 }
 
+export interface PickTransferFilesOptions {
+  title?: string;
+}
+
+export type RejectedFileReason = 'not_found' | 'not_file' | 'stat_failed';
+
+export interface InspectedFile {
+  path: string;
+  name: string;
+  size: number;
+}
+
+export interface RejectedFile {
+  path: string;
+  name: string;
+  reason: RejectedFileReason;
+}
+
+export interface InspectFilesResult {
+  files: InspectedFile[];
+  rejected: RejectedFile[];
+}
+
 export interface PickOutputDirOptions {
   title?: string;
 }
@@ -315,6 +338,8 @@ export interface TransferProgressData {
   percent?: number;
   sent?: number;
   bytes?: number;
+  /** 原始数据直传的请求 id；转换队列的自动传输没有这个字段。 */
+  transfer_id?: string;
 }
 
 export interface SidecarTransferProgressEvent {
@@ -333,6 +358,15 @@ export interface SidecarCommandMap {
   detect_kindle: { args: undefined; result: DetectResult };
   probe: { args: { path: string }; result: ProbeResult };
   scan: { args: { path: string }; result: ScanResult };
+  transfer: {
+    args: {
+      files: string[];
+      destination?: string;
+      /** 提供时，进度事件会带上 transfer_id，用于与队列自动传输区分。 */
+      id?: string;
+    };
+    result: TransferResult;
+  };
   list_device_books: { args: undefined; result: DeviceLibraryResult };
   delete_device_books: {
     args: { snapshot: string; ids: string[] };
@@ -379,6 +413,8 @@ export interface KindleBridge {
   saveSettings(partial: SettingsPatch): Promise<SettingsSaveResult>;
   openSettings(): Promise<{ ok: boolean }>;
   pickFiles(options?: PickFilesOptions): Promise<string[]>;
+  pickTransferFiles(options?: PickTransferFilesOptions): Promise<string[]>;
+  inspectFiles(paths: string[]): Promise<InspectFilesResult>;
   pickOutputDir(options?: PickOutputDirOptions): Promise<string | null>;
   pickOutputFile(opts: { defaultName: string; format: string }): Promise<string | null>;
   queueAdd(items: QueueAddItem[]): Promise<{ queued: number; running: string | null }>;
