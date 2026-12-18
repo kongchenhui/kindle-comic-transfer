@@ -1,6 +1,6 @@
 {
   "name": "kindle-comic-transfer",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "漫画特调的 Kindle 传输工具：按设备分辨率适配、居中排版、USB 直传",
   "main": "electron/main.js",
   "private": true,
