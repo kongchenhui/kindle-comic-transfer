@@ -267,7 +267,8 @@ export function DeviceLibraryPage() {
 
         {hasDevice && loaded && !showInitialLoading ? (
           <>
-            <div className={styles.controlsCard}>
+            <div className={styles.libraryCard}>
+            <div className={styles.libraryControls}>
             <section className={styles.summary} aria-label={t('library.summaryAria')}>
               <div>
                 <p className={styles.summaryValue}>
@@ -356,12 +357,12 @@ export function DeviceLibraryPage() {
             </div>
 
             {books.length === 0 ? (
-              <div className={styles.state}>
+              <div className={cx(styles.state, styles.libraryState)}>
                 <h2>{t('library.empty')}</h2>
                 <p>{t('library.emptyHint')}</p>
               </div>
             ) : sorted.length === 0 ? (
-                  <div className={styles.state}>
+                  <div className={cx(styles.state, styles.libraryState)}>
                     <h2>{t('library.noMatches')}</h2>
                     <p>{t('library.noMatchesHint')}</p>
                     {filtersActive ? (
@@ -417,6 +418,7 @@ export function DeviceLibraryPage() {
                     </table>
                   </div>
                 )}
+            </div>
           </>
         ) : null}
           </div>

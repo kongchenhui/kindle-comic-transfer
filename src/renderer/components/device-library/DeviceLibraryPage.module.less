@@ -32,15 +32,23 @@
   min-height: 0;
 }
 
-.controls-card {
+.library-card {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-card);
+}
+
+.library-controls {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   flex-shrink: 0;
   padding: var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  background: var(--color-card);
 }
 
 .transfer-column {
@@ -188,9 +196,11 @@
   flex: 1;
   min-height: 180px;
   overflow-y: auto;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  background: var(--color-card);
+  border-top: 1px solid var(--color-border);
+}
+
+.library-state {
+  border-top: 1px solid var(--color-border);
 }
 
 .table {

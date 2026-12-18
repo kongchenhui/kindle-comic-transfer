@@ -43,19 +43,19 @@ const CONVERSION_SETTING_KEYS = new Set([
 // 与 styles/themes/*.less 里的 --color-background 保持一致，
 // 避免窗口显示到首帧渲染前露出另一种主题的底色。
 const WINDOW_BACKGROUND = {
-  dark: '#0f172a',
-  light: '#f8fafc',
+  dark: '#09090b',
+  light: '#fafafa',
 };
 
 // 与 TopBar.module.less 的顶栏（--color-card）保持一致，并设置窗口控制按钮的
 // 前景色，让 Windows/Linux 的系统标题栏区域跟随主题。高度与顶栏一致。
 const TOPBAR_BACKGROUND = {
-  dark: '#111827',
+  dark: '#18181b',
   light: '#ffffff',
 };
 const TOPBAR_SYMBOL = {
-  dark: '#f8fafc',
-  light: '#0f172a',
+  dark: '#fafafa',
+  light: '#18181b',
 };
 const TOPBAR_HEIGHT = 52;
 
