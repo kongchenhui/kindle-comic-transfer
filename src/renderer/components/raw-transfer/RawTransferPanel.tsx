@@ -181,14 +181,11 @@ export function RawTransferPanel() {
                 {formatLabel(file.name, t('raw.unknownFormat'))}
               </span>
               <div className={styles.fileMain}>
-                <Tooltip content={file.name}>
+                <Tooltip content={file.path}>
                   <span className={styles.fileName}>{file.name}</span>
                 </Tooltip>
                 <div className={styles.fileMeta}>
                   <span className={styles.fileSize}>{formatSize(file.size)}</span>
-                  <Tooltip content={file.path}>
-                    <span className={styles.filePath}>{file.path}</span>
-                  </Tooltip>
                 </div>
               </div>
               <Tooltip content={t('raw.removeFile')}>

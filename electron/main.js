@@ -13,6 +13,8 @@ let requestSeq = 0;
 const pending = new Map();
 const queue = [];
 let running = null;
+// 仅供截图/冒烟调试：窗口在后台渲染，不显示、不抢焦点。
+const HEADLESS = process.argv.includes('--headless');
 
 // --------------------------------------------------------------------------
 // 配置持久化
@@ -598,6 +600,7 @@ function createWindow() {
   const resolvedTheme = resolveTheme(themePreference);
 
   const windowOptions = {
+    show: !HEADLESS,
     width: 1280,
     height: 860,
     minWidth: 1024,
