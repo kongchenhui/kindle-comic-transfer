@@ -375,6 +375,51 @@ def test_transfer_emits_progress_events(spy, tmp_path, monkeypatch):
     assert any(e["data"].get("file") == "a.kfx" for e in events if e.get("event") == "transfer-progress")
 
 
+def test_transfer_tags_progress_with_request_id(spy, tmp_path, monkeypatch):
+    """原始数据直传带 id 时，进度事件要能与之对应，不能串到转换队列。"""
+    book = tmp_path / "a.kfx"
+    book.write_bytes(b"x" * 100)
+    events: list[dict] = []
+    monkeypatch.setattr(sidecar_main, "emit", lambda e: events.append(e))
+
+    spy({
+        "ioreg": (0, IOREG_WITH_KINDLE, ""),
+        "mtp-sendfile": (
+            0,
+            "Progress: 50 of 100 (50%)\nProgress: 100 of 100 (100%)\n",
+            "",
+        ),
+    })
+    result = sidecar_main.cmd_transfer({"files": [str(book)], "id": "raw-1"})
+    assert result["ok"], result
+
+    progress_events = [e for e in events if e.get("event") == "transfer-progress"]
+    assert progress_events
+    assert all(e["data"].get("transfer_id") == "raw-1" for e in progress_events)
+
+
+def test_mounted_transfer_emits_progress_and_request_id(monkeypatch, tmp_path):
+    """挂载卷直传同样要发进度事件，界面不会一直停在 0%。"""
+    docs = tmp_path / "documents"
+    docs.mkdir()
+    book = tmp_path / "a.kfx"
+    book.write_bytes(b"hello")
+    events: list[dict] = []
+    monkeypatch.setattr(sidecar_main, "emit", lambda e: events.append(e))
+    monkeypatch.setattr(
+        sidecar_main,
+        "_find_mounted_kindle",
+        lambda: {"type": "mass-storage", "documents": str(docs), "name": "KINDLE"},
+    )
+
+    result = sidecar_main.cmd_transfer({"files": [str(book)], "id": "raw-2"})
+    assert result["ok"], result
+
+    progress_events = [e for e in events if e.get("event") == "transfer-progress"]
+    assert [e["data"]["percent"] for e in progress_events] == [0, 100]
+    assert all(e["data"].get("transfer_id") == "raw-2" for e in progress_events)
+
+
 # --------------------------------------------------------------------------
 # 跨平台检测
 # --------------------------------------------------------------------------

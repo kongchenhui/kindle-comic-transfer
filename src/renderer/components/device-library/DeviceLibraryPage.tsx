@@ -5,12 +5,14 @@ import {
   deviceLibraryErrorKey,
   useDeviceLibrary,
 } from '../../features/device-library/DeviceLibraryProvider';
+import { useRawTransfer } from '../../features/raw-transfer/RawTransferProvider';
 import type { DeviceBook } from '../../types/kindle';
 import { cx } from '../../utils/cx';
 import { formatDateTime, formatSize } from '../../utils/format';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { RefreshIcon, TrashIcon } from '../common/icons';
 import { Tooltip } from '../common/Tooltip';
+import { RawTransferPanel } from '../raw-transfer/RawTransferPanel';
 import styles from './DeviceLibraryPage.module.less';
 
 type SortKey = 'name' | 'size' | 'modified' | 'format';
@@ -18,7 +20,8 @@ type SortKey = 'name' | 'size' | 'modified' | 'format';
 
 export function DeviceLibraryPage() {
   const { t, i18n } = useTranslation();
-  const { queue, lastTransferAt, detectDevice } = useWorkspace();
+  const { queue, lastTransferAt, detectDevice, deviceStatus } = useWorkspace();
+  const { transferring: rawTransferring } = useRawTransfer();
   const {
     device,
     books,
@@ -31,7 +34,6 @@ export function DeviceLibraryPage() {
     deleting,
     error,
     needsRefresh,
-    ensureLoaded,
     refresh,
     deleteBooks,
   } = useDeviceLibrary();
@@ -42,10 +44,7 @@ export function DeviceLibraryPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirmOpen, setConfirmOpen] = useState(false);
   const selectAllRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    ensureLoaded();
-  }, [ensureLoaded]);
+  const initialLoadRef = useRef(false);
 
   // 设备页的列表结果就是当前连接状态；同步顶栏。它是被动检测，不会打开 MTP 会话。
   useEffect(() => {
@@ -57,11 +56,25 @@ export function DeviceLibraryPage() {
     setSelected(new Set());
   }, [scannedAt]);
 
-  const transferActive = queue.some((item) => item.status === 'transferring');
+  const transferActive =
+    queue.some((item) => item.status === 'transferring') || rawTransferring;
   const stale = needsRefresh || (scannedAt !== null && lastTransferAt > scannedAt);
   const busy = loading || deleting || transferActive;
   const hasDevice = device !== null;
   const showInitialLoading = loading && !hasDevice;
+  const connected = deviceStatus.dot === 'dot connected';
+
+  // 进入页面先扫描一次；之后只要快照过期（例如原始数据直传完成），
+  // 或顶栏已检测到设备而本页还没有快照，就自动刷新。
+  useEffect(() => {
+    if (transferActive) return;
+    if (!initialLoadRef.current) {
+      initialLoadRef.current = true;
+      void refresh();
+      return;
+    }
+    if (stale || (!hasDevice && connected)) void refresh();
+  }, [connected, hasDevice, refresh, stale, transferActive]);
 
   const formats = useMemo(
     () =>
@@ -202,12 +215,14 @@ export function DeviceLibraryPage() {
           </button>
         </header>
 
+        <div className={styles.layout}>
+          <div className={styles.booksColumn}>
         {transferActive ? (
           <p className={cx(styles.banner, styles.info)} role="status">
             {t('library.transferHint')}
           </p>
         ) : null}
-        {stale && hasDevice ? (
+        {stale && hasDevice && !loading && !transferActive ? (
           <p className={cx(styles.banner, styles.warning)} role="status">
             {t('library.stale')}
           </p>
@@ -252,6 +267,7 @@ export function DeviceLibraryPage() {
 
         {hasDevice && loaded && !showInitialLoading ? (
           <>
+            <div className={styles.controlsCard}>
             <section className={styles.summary} aria-label={t('library.summaryAria')}>
               <div>
                 <p className={styles.summaryValue}>
@@ -311,41 +327,40 @@ export function DeviceLibraryPage() {
               </label>
             </div>
 
+            {books.length > 0 ? (
+              <div className={styles.selectionBar}>
+                <label className={cx('switch', 'switch-sm', styles.selectAll)}>
+                  <input
+                    ref={selectAllRef}
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    disabled={sorted.length === 0}
+                    onChange={(event) => toggleAllVisible(event.target.checked)}
+                  />
+                  <span>{t('library.selectAll')}</span>
+                </label>
+                <span className={styles.selectionCount} aria-live="polite">
+                  {t('library.selected', { count: selected.size })}
+                </span>
+                <button
+                  className="btn btn-danger btn-sm"
+                  type="button"
+                  disabled={selected.size === 0 || busy || stale || loading}
+                  onClick={() => setConfirmOpen(true)}
+                >
+                  <TrashIcon />
+                  {t('library.deleteSelected')}
+                </button>
+              </div>
+            ) : null}
+            </div>
+
             {books.length === 0 ? (
               <div className={styles.state}>
                 <h2>{t('library.empty')}</h2>
                 <p>{t('library.emptyHint')}</p>
               </div>
-            ) : (
-              <>
-                <div className={styles.selectionBar}>
-                  <label className={cx('switch', 'switch-sm', styles.selectAll)}>
-                    <input
-                      ref={selectAllRef}
-                      type="checkbox"
-                      checked={allVisibleSelected}
-                      disabled={sorted.length === 0}
-                      onChange={(event) => toggleAllVisible(event.target.checked)}
-                    />
-                    <span>{t('library.selectAll')}</span>
-                  </label>
-                  <span className={styles.selectionCount} aria-live="polite">
-                    {t('library.selected', { count: selected.size })}
-                  </span>
-                  <button
-                    className="btn btn-danger btn-sm"
-                    type="button"
-                    disabled={
-                      selected.size === 0 || busy || stale || loading
-                    }
-                    onClick={() => setConfirmOpen(true)}
-                  >
-                    <TrashIcon />
-                    {t('library.deleteSelected')}
-                  </button>
-                </div>
-
-                {sorted.length === 0 ? (
+            ) : sorted.length === 0 ? (
                   <div className={styles.state}>
                     <h2>{t('library.noMatches')}</h2>
                     <p>{t('library.noMatchesHint')}</p>
@@ -402,10 +417,14 @@ export function DeviceLibraryPage() {
                     </table>
                   </div>
                 )}
-              </>
-            )}
           </>
         ) : null}
+          </div>
+
+          <aside className={styles.transferColumn}>
+            <RawTransferPanel />
+          </aside>
+        </div>
       </div>
 
       <ConfirmDialog

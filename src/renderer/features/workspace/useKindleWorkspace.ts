@@ -221,6 +221,10 @@ export function useKindleWorkspace(): Workspace {
     }
   }, [setDeviceStatus]);
 
+  const markDeviceTransfer = useCallback(() => {
+    setLastTransferAt(Date.now());
+  }, []);
+
   const setDevice = useCallback(
     (device: string) => {
       updateForm({ device }, true);
@@ -773,6 +777,7 @@ export function useKindleWorkspace(): Workspace {
     setDevice,
     setCustomSize,
     detectDevice,
+    markDeviceTransfer,
     setFormat,
     chooseOutputDir,
     setView,

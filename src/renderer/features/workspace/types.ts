@@ -72,6 +72,8 @@ export interface WorkspaceActions {
   setDevice: (device: string) => void;
   setCustomSize: (field: 'customWidth' | 'customHeight', value: string) => void;
   detectDevice: () => Promise<void>;
+  /** 设备内容发生变化（例如原始数据直传完成），用于标记设备书籍列表过期。 */
+  markDeviceTransfer: () => void;
   // 输出
   setFormat: (format: OutputFormat) => void;
   chooseOutputDir: () => Promise<void>;

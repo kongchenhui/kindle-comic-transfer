@@ -39,6 +39,8 @@
 
 **传输** — USB 直连自动拷贝。2024 年前的机型直接挂载成卷；MTP 机型（2024+ 与 Scribe）使用随应用分发的传输组件：macOS / Linux 走 libmtp 封装，Windows 走系统 WPD（不需要安装 USB 驱动）。
 
+**原始数据直传** — 「设备书籍」页右侧常驻「传输原始数据」面板，可直接选择或拖入已经转换好的漫画、小说（KFX / AZW3 / PDF / EPUB / MOBI 等任意文件），只把原文件复制到 Kindle 的 `documents/`，不重新转换；支持批量、进度显示和失败提示。
+
 **跨平台** — 提供 Windows x64、macOS（Apple Silicon）、Linux x64 安装包。运行时自带 Python、7-Zip 与 MTP 组件，终端用户不需要安装 Python、Homebrew、libmtp、p7zip、unrar 等额外软件。
 
 **批量队列** — 多本排队转换，支持断点续传（中断后重新开始会跳过已完成的页）。
@@ -167,7 +169,7 @@ npm run test:sidecar       # 跨平台调用 sidecar/.venv 里的 pytest
 2. 选机型和输出格式
 3. 中间区域实时预览适配后的效果，右侧调版面、裁切、跨页、画质
 4. 点「开始转换」，完成后自动传到 Kindle
-5. 顶栏「设备书籍」查看设备上的书并批量删除；「设置」打开独立窗口修改语言与主题
+5. 顶栏「设备书籍」右侧可直接把已经转换好的漫画或小说传到 Kindle，左侧查看设备上的书并批量删除；「设置」打开独立窗口修改语言与主题
 6. 右侧「转换调整」的「恢复默认」可将本次转换参数恢复为应用默认值
 
 ## 结构
@@ -199,11 +201,13 @@ src/
       preview/                预览区
       settings/               转换调整、版面、裁切、跨页、画质、阅读增强
       device-library/          设备书籍表格与删除确认
+      raw-transfer/            原始数据直传拖放区、文件列表与传输进度
       settings-window/        独立设置窗口界面
       queue/                  队列项渲染
       common/                 图标、Panel、字段控件、Toast、确认框与页签
     features/workspace/       业务状态编排（预览缓存、队列事件、转换设置持久化）
     features/device-library/ 设备书籍快照、删除和跨页面状态
+    features/raw-transfer/   原始数据直传列表、进度事件与设备变更通知
     services/                 任务/设置转换、window.kindle 语义封装
     api/                      preload 安全桥入口
     hooks/                    可复用的 React hooks
