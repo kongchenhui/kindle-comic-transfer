@@ -299,7 +299,7 @@ const zhCN = {
     deleting: '正在删除…',
     deleteBody: '下面的文件会从 Kindle 上永久删除，无法恢复：',
     deleteMore: '还有 {{count}} 本未列出',
-    deleteNote: '只删除书籍文件，Kindle 生成的阅读进度和索引文件会保留。',
+    deleteNote: '会一并清理 Kindle 生成的 .sdr 阅读进度、索引等侧车文件和封面缩略图。',
     errors: {
       device_not_connected: '没有检测到 Kindle。请连接并解锁设备后重试。',
       device_busy: '设备正在忙，请稍后再试。',

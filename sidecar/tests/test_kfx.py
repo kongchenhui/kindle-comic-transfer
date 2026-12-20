@@ -24,6 +24,7 @@ from kindletool.kfx import (
     detect_format,
     generate_kfx,
     group_pages,
+    kfx_book_key_from_file,
     parse_kfx,
     read_page_info,
     section_display_box,
@@ -281,6 +282,13 @@ def test_parse_rejects_non_kfx(tmp_path):
     fake.write_bytes(b"NOTKFX" + b"\x00" * 100)
     with pytest.raises(KfxError):
         parse_kfx(str(fake))
+
+
+def test_book_key_from_generated_kfx(tmp_path):
+    paths = _pages(tmp_path, 1)
+    out = tmp_path / "out.kfx"
+    generate_kfx(paths, str(out), asin="ASIN_KFX")
+    assert kfx_book_key_from_file(str(out)) == ("ASIN_KFX", "PDOC")
 
 
 def test_reproducible_ids(tmp_path):

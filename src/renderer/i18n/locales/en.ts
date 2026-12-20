@@ -301,7 +301,7 @@ const en: typeof zhCN = {
     deleting: 'Deleting…',
     deleteBody: 'These files are permanently deleted from the Kindle and cannot be recovered:',
     deleteMore: '{{count}} more not shown',
-    deleteNote: 'Only the book files are deleted. Reading progress and index files created by Kindle are kept.',
+    deleteNote: 'Kindle-generated sidecars (.sdr reading progress, indexes, and similar files) and cover thumbnails are deleted too.',
     errors: {
       device_not_connected: 'No Kindle detected. Connect and unlock the device, then try again.',
       device_busy: 'The device is busy. Try again shortly.',

@@ -154,6 +154,30 @@ def parse_exth(rec0: bytes, header_length: int) -> dict[int, list[bytes]]:
     return out
 
 
+def mobi_book_key_from_file(path: str) -> tuple[str, str]:
+    """只读第 0 条记录，取 Kindle 缩略图需要的 ASIN 与 CDE 类型。
+
+    不加载图片记录；非 MOBI/AZW3 文件抛 MobiError。
+    """
+    with open(path, "rb") as f:
+        header = f.read(PALMDB_HEADER_LEN)
+        if len(header) < PALMDB_HEADER_LEN or header[60:68] != SIGNATURE:
+            raise MobiError("不是 MOBI 文件（缺少 BOOKMOBI 签名）")
+        # 记录表紧跟在 PalmDB 头后；第 0 条记录的偏移/长度就是最前面的 8 字节。
+        rec_info = f.read(RECORD_INFO_LEN)
+        if len(rec_info) < RECORD_INFO_LEN:
+            raise MobiError("MOBI 记录表缺失")
+        (rec0_offset, rec0_length) = struct.unpack_from(">II", rec_info, 0)
+        f.seek(rec0_offset)
+        rec0 = f.read(rec0_length)
+    if rec0[OFF_MOBI_MAGIC : OFF_MOBI_MAGIC + 4] != b"MOBI":
+        raise MobiError("第 0 条记录不是 MOBI 头")
+    (header_length,) = struct.unpack_from(">I", rec0, OFF_HEADER_LENGTH)
+    (exth_flags,) = struct.unpack_from(">I", rec0, OFF_EXTH_FLAGS)
+    exth = parse_exth(rec0, header_length) if exth_flags & 0x40 else {}
+    return _exth_text(exth, EXTH_ASIN), _exth_text(exth, EXTH_CDE_TYPE)
+
+
 def _exth_text(exth: dict[int, list[bytes]], code: int) -> str:
     values = exth.get(code)
     if not values:

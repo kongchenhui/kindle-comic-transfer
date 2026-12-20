@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import struct
 import threading
 from pathlib import Path
 
@@ -35,6 +36,36 @@ def make_mount(tmp_path: Path) -> Path:
 def write_book(path: Path, data: bytes = b"book") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
+
+
+def make_mobi_with_metadata(asin: str = "ASIN123", cde_type: str = "PDOC") -> bytes:
+    """只含第 0 条记录的 MOBI，足够让删除逻辑读出 ASIN / CDE 类型。"""
+    from kindletool.writers.azw3 import build_exth
+
+    exth = build_exth(
+        title="",
+        author="",
+        language="",
+        original_resolution="",
+        page_progression="",
+        writing_mode="",
+        cover_offset=None,
+        thumbnail_offset=None,
+        num_resources=0,
+        asin=asin,
+        cde_type=cde_type,
+    )
+    header_len = 232
+    rec0 = bytearray(16 + header_len + len(exth))
+    rec0[16:20] = b"MOBI"
+    struct.pack_into(">I", rec0, 20, header_len)
+    struct.pack_into(">I", rec0, 128, 0x40)
+    rec0[16 + header_len : 16 + header_len + len(exth)] = exth
+    palm = bytearray(78)
+    palm[60:68] = b"BOOKMOBI"
+    struct.pack_into(">H", palm, 76, 1)
+    offset = 78 + 8 + 2
+    return bytes(palm) + struct.pack(">II", offset, len(rec0)) + b"\x00\x00" + bytes(rec0)
 
 
 def setup_mount(monkeypatch, volume: Path) -> None:
@@ -186,6 +217,7 @@ def test_list_and_delete_mounted_use_snapshot_ids(monkeypatch, tmp_path):
     assert result == {"ok": True, "deleted": [ids["book.kfx"]], "gone": [], "failed": []}
     assert not (docs / "book.kfx").exists()
     assert (docs / "book.azw3").exists()
+    # book.azw3 仍使用同一个 .sdr，共享侧车不能删。
     assert (docs / "book.sdr" / "state").exists()
 
     # 旧 ID 在快照更新后不再接受。
@@ -193,6 +225,94 @@ def test_list_and_delete_mounted_use_snapshot_ids(monkeypatch, tmp_path):
         {"snapshot": listed["snapshot"], "ids": [ids["book.kfx"]]}
     )
     assert stale["code"] == "stale_snapshot"
+
+
+def test_mounted_delete_cleans_sidecars_thumbnails_and_empty_dirs(monkeypatch, tmp_path):
+    volume = make_mount(tmp_path)
+    docs = volume / "documents"
+    folder = docs / "Series" / "Sub"
+    write_book(folder / "book.kfx", b"kfx")
+    (folder / "book.sdr").mkdir()
+    (folder / "book.sdr" / "state").write_text("state", encoding="utf-8")
+    write_book(folder / "book.mbp", b"mbp")
+    write_book(folder / "book.kfx.apnx", b"apnx")
+    tfname = "thumbnail_ASIN123_PDOC_portrait.jpg"
+    (volume / "system" / "thumbnails").mkdir(parents=True)
+    (volume / "amazon-cover-bug").mkdir()
+    (volume / "system" / "thumbnails" / tfname).write_bytes(b"thumb")
+    (volume / "amazon-cover-bug" / tfname).write_bytes(b"cache")
+    index = volume / "amazon-cover-bug" / lib.cover_index_name(
+        "/documents/Series/Sub", "book.kfx"
+    )
+    index.write_text(tfname, encoding="utf-8")
+    setup_mount(monkeypatch, volume)
+
+    listed = sidecar_main.cmd_list_device_books({})
+    book_id = listed["books"][0]["id"]
+    result = sidecar_main.cmd_delete_device_books(
+        {"snapshot": listed["snapshot"], "ids": [book_id]}
+    )
+
+    assert result == {"ok": True, "deleted": [book_id], "gone": [], "failed": []}
+    assert not (folder / "book.kfx").exists()
+    assert not (folder / "book.sdr").exists()
+    assert not (folder / "book.mbp").exists()
+    assert not (folder / "book.kfx.apnx").exists()
+    assert not (volume / "system" / "thumbnails" / tfname).exists()
+    assert not (volume / "amazon-cover-bug" / tfname).exists()
+    assert not index.exists()
+    assert not (docs / "Series").exists()
+    assert docs.exists()
+
+
+def test_mounted_delete_keeps_shared_sidecar_until_last_book(monkeypatch, tmp_path):
+    volume = make_mount(tmp_path)
+    docs = volume / "documents"
+    write_book(docs / "book.kfx", b"kfx")
+    write_book(docs / "book.azw3", b"azw3")
+    (docs / "book.sdr").mkdir()
+    (docs / "book.sdr" / "state").write_text("state", encoding="utf-8")
+    setup_mount(monkeypatch, volume)
+
+    listed = sidecar_main.cmd_list_device_books({})
+    ids = {book["name"]: book["id"] for book in listed["books"]}
+    sidecar_main.cmd_delete_device_books(
+        {"snapshot": listed["snapshot"], "ids": [ids["book.kfx"]]}
+    )
+    assert (docs / "book.sdr" / "state").exists()
+
+    listed = sidecar_main.cmd_list_device_books({})
+    ids = {book["name"]: book["id"] for book in listed["books"]}
+    sidecar_main.cmd_delete_device_books(
+        {"snapshot": listed["snapshot"], "ids": [ids["book.azw3"]]}
+    )
+    assert not (docs / "book.sdr").exists()
+
+
+def test_mounted_delete_finds_thumbnail_from_book_metadata(monkeypatch, tmp_path):
+    volume = make_mount(tmp_path)
+    docs = volume / "documents"
+    write_book(docs / "book.azw3", make_mobi_with_metadata())
+    tfname = "thumbnail_ASIN123_PDOC_portrait.jpg"
+    (volume / "system" / "thumbnails").mkdir(parents=True)
+    (volume / "system" / "thumbnails" / tfname).write_bytes(b"thumb")
+    setup_mount(monkeypatch, volume)
+
+    listed = sidecar_main.cmd_list_device_books({})
+    book_id = listed["books"][0]["id"]
+    sidecar_main.cmd_delete_device_books(
+        {"snapshot": listed["snapshot"], "ids": [book_id]}
+    )
+    assert not (docs / "book.azw3").exists()
+    assert not (volume / "system" / "thumbnails" / tfname).exists()
+
+
+def test_cover_index_matches_calibre_relpath():
+    import hashlib
+
+    assert lib.book_relpath("/documents/Sub", "Book.KFX") == "documents/sub/book.kfx"
+    expected = hashlib.sha1(b"documents/sub/book.kfx").hexdigest()
+    assert lib.cover_index_path("/documents/Sub", "Book.KFX") == f"/amazon-cover-bug/{expected}"
 
 
 def test_delete_mounted_reports_missing_and_changed(monkeypatch, tmp_path):
@@ -296,8 +416,10 @@ def test_mtp_library_and_batch_remove_single_session(monkeypatch):
     assert result == {"ok": True, "deleted": ids, "gone": [], "failed": []}
     assert calls == [[helper, "library"], [helper, "remove"]]
     assert len(input_payloads[0].splitlines()) == 2
-    # 名称里的分隔符和非 ASCII 字符必须被编码，不能破坏三列协议。
+    # 名称里的分隔符和非 ASCII 字符必须被编码，不能破坏列协议。
     assert "%2F" in input_payloads[0]
+    assert all(len(line.split("\t")) == 4 for line in input_payloads[0].splitlines())
+    assert "%2Famazon-cover-bug%2F" in input_payloads[0]
 
 
 def test_mtp_maps_not_found_mismatch_and_failed(monkeypatch):

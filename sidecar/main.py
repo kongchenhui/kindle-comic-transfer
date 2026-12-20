@@ -62,6 +62,9 @@ from kindletool.readers import IMAGE_EXTS, probe  # noqa: E402
 from kindletool import tooling  # noqa: E402
 from kindletool.library import (  # noqa: E402
     FoundBook,
+    book_thumbnail_name,
+    cleanup_mounted_book,
+    cover_index_path,
     parse_mtp_library,
     parse_remove_status,
     resolve_mounted_target,
@@ -950,6 +953,7 @@ def _delete_mounted(snapshot: dict, targets: list[tuple[str, FoundBook]]) -> dic
     deleted: list[str] = []
     gone: list[str] = []
     failed: list[dict] = []
+    deleted_paths: list[tuple[Path, str | None]] = []
     for public_id, book in targets:
         target, reason = resolve_mounted_target(root, book.ref, book.name)
         if target is None:
@@ -964,14 +968,23 @@ def _delete_mounted(snapshot: dict, targets: list[tuple[str, FoundBook]]) -> dic
             else:
                 failed.append({"id": public_id, "code": "delete_failed"})
             continue
+        thumbnail_name = book_thumbnail_name(target)
         try:
             target.unlink()
             deleted.append(public_id)
+            deleted_paths.append((target, thumbnail_name))
         except FileNotFoundError:
             gone.append(public_id)
         except OSError as exc:
             log(f"[library] delete {book.name} failed: {exc}")
             failed.append({"id": public_id, "code": "delete_failed"})
+    # 书文件先全部删掉，再按剩余文件判断共享的 .sdr 是否还需要保留。
+    deleted_set = {path for path, _ in deleted_paths}
+    for path, thumbnail_name in deleted_paths:
+        try:
+            cleanup_mounted_book(root, path, deleted_set, thumbnail_name)
+        except Exception:  # noqa: BLE001 - 侧车清理失败不影响书已删除的结果
+            log(f"[library] cleanup after deleting {path.name} failed:\n{traceback.format_exc()}")
     _drop_snapshot_entries(deleted + gone)
     return {"ok": True, "deleted": deleted, "gone": gone, "failed": failed}
 
@@ -996,6 +1009,7 @@ def _delete_mtp(snapshot: dict, targets: list[tuple[str, FoundBook]]) -> dict:
                     quote(book.ref, safe=""),
                     quote(book.name, safe=""),
                     quote(book.folder, safe=""),
+                    quote(cover_index_path(book.folder, book.name), safe=""),
                 )
             )
         )
