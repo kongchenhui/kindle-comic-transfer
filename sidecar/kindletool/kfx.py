@@ -1018,6 +1018,77 @@ class KfxParsed:
     sections: list[dict] = field(default_factory=list)
 
 
+def kfx_book_key_from_file(path: str) -> tuple[str, str]:
+    """只读 KFX 容器里的 title metadata，取 ASIN/content_id 与 CDE 类型。
+
+    用于删除时定位 Kindle 的封面缩略图；不解析页面与图片资源。
+    """
+    with open(path, "rb") as f:
+        head = f.read(18)
+        if len(head) < 18 or head[:4] != b"CONT":
+            raise KfxError("不是 KFX 容器（缺少 CONT 签名）")
+        _version, header_len, info_off, info_len = struct.unpack_from("<HLLL", head, 4)
+        f.seek(info_off)
+        container_info = ion.decode(f.read(info_len))
+        if not isinstance(container_info, IonStruct):
+            raise KfxError("容器信息段无法解析")
+
+        def info_int(sid: int) -> int:
+            value = container_info.get(sid)
+            return int(value) if isinstance(value, int) else 0
+
+        index_tab_offset = info_int(SYM_INDEX_TAB_OFFSET)
+        index_tab_len = info_int(SYM_INDEX_TAB_LENGTH)
+        if index_tab_len <= 0 or index_tab_len % 24 != 0:
+            raise KfxError("实体索引表长度异常")
+        f.seek(index_tab_offset)
+        table = f.read(index_tab_len)
+        if len(table) < index_tab_len:
+            raise KfxError("实体索引表越界")
+
+        asin = content_id = cde_type = ""
+        for i in range(index_tab_len // 24):
+            _id_sid, type_sid, offset, length = struct.unpack_from("<LLQQ", table, i * 24)
+            if type_sid != SYM_BOOK_METADATA:
+                continue
+            f.seek(header_len + offset)
+            blob = f.read(length)
+            if blob[:4] != b"ENTY" or len(blob) < 10:
+                continue
+            _ev, enty_hdr_len = struct.unpack_from("<HL", blob, 4)
+            try:
+                value = ion.decode(blob[enty_hdr_len:])
+            except ion.IonError:
+                continue
+            if not isinstance(value, IonStruct):
+                continue
+            categories = value.get(SYM_CATEGORIES)
+            if not isinstance(categories, list):
+                continue
+            for category in categories:
+                if not isinstance(category, IonStruct):
+                    continue
+                if category.get(SYM_CATEGORY_NAME) != "kindle_title_metadata":
+                    continue
+                metadata = category.get(SYM_METADATA)
+                if not isinstance(metadata, list):
+                    continue
+                for item in metadata:
+                    if not isinstance(item, IonStruct):
+                        continue
+                    key = item.get(SYM_KEY)
+                    value = item.get(SYM_VALUE)
+                    if not isinstance(key, str) or not isinstance(value, str):
+                        continue
+                    if key == "ASIN":
+                        asin = value
+                    elif key == "content_id":
+                        content_id = value
+                    elif key == "cde_content_type":
+                        cde_type = value
+    return content_id or asin, cde_type
+
+
 def parse_kfx(path: str) -> KfxParsed:
     """解析单容器 KFX，按阅读顺序取出页面图片。
 

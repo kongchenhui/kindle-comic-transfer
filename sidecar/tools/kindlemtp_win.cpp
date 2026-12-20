@@ -37,6 +37,7 @@
 #include <cwchar>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
@@ -729,6 +730,7 @@ struct RemoveTarget {
     std::wstring id;
     std::wstring name;
     std::wstring folder;
+    std::wstring coverIndex;
 };
 
 
@@ -748,6 +750,258 @@ HRESULT deleteWpdObject(IPortableDeviceContent* content, const std::wstring& obj
     return content->Delete(0, objectIds.Get(), results.GetAddressOf());
 }
 
+bool isEbookName(const std::wstring& name) {
+    static const wchar_t* exts[] = {
+        L".kfx", L".azw3", L".azw", L".mobi", L".prc", L".pdf",
+        L".epub", L".txt", L".azw1", L".tpz", L".azw4", L".pobi", nullptr,
+    };
+    size_t dot = name.find_last_of(L'.');
+    if (dot == std::wstring::npos || dot == 0) return false;
+    std::wstring ext = lowerOf(name.substr(dot));
+    for (int i = 0; exts[i] != nullptr; i++) {
+        if (ext == exts[i]) return true;
+    }
+    return false;
+}
+
+std::wstring stemOf(const std::wstring& name) {
+    size_t dot = name.find_last_of(L'.');
+    if (dot == std::wstring::npos || dot == 0) return name;
+    return name.substr(0, dot);
+}
+
+std::wstring findChildObject(IPortableDeviceContent* content,
+                             IPortableDeviceProperties* properties,
+                             const std::wstring& parentId, const std::wstring& name,
+                             bool wantContainer) {
+    ComPtr<IEnumPortableDeviceObjectIDs> enumerator;
+    HRESULT hr = content->EnumObjects(0, parentId.c_str(), nullptr, enumerator.GetAddressOf());
+    if (FAILED(hr) || !enumerator) return L"";
+    while (hr == S_OK) {
+        PWSTR ids[16] = {nullptr};
+        DWORD fetched = 0;
+        hr = enumerator->Next(16, ids, &fetched);
+        if (FAILED(hr)) break;
+        for (DWORD i = 0; i < fetched; i++) {
+            PWSTR raw = ids[i];
+            ids[i] = nullptr;
+            if (raw == nullptr) continue;
+            std::wstring childId(raw);
+            CoTaskMemFree(raw);
+            std::wstring childName;
+            GUID contentType = GUID_NULL;
+            if (!getObjectNameAndType(properties, childId, childName, contentType)) continue;
+            if (_wcsicmp(childName.c_str(), name.c_str()) == 0
+                && (wantContainer ? isContainer(contentType) : !isContainer(contentType))) {
+                for (DWORD j = i + 1; j < fetched; j++) {
+                    if (ids[j] != nullptr) CoTaskMemFree(ids[j]);
+                }
+                return childId;
+            }
+        }
+        if (fetched == 0) break;
+    }
+    return L"";
+}
+
+std::wstring resolveDevicePath(IPortableDeviceContent* content,
+                               IPortableDeviceProperties* properties,
+                               const std::wstring& rootId, const std::wstring& path,
+                               bool lastIsContainer) {
+    std::vector<std::wstring> parts;
+    size_t start = 0;
+    while (start < path.size()) {
+        while (start < path.size() && (path[start] == L'/' || path[start] == L'\\')) start++;
+        if (start >= path.size()) break;
+        size_t end = path.find_first_of(L"/\\", start);
+        if (end == std::wstring::npos) end = path.size();
+        parts.push_back(path.substr(start, end - start));
+        start = end;
+    }
+    std::wstring current = rootId;
+    for (size_t i = 0; i < parts.size(); i++) {
+        bool wantContainer = (i + 1 < parts.size()) || lastIsContainer;
+        current = findChildObject(content, properties, current, parts[i], wantContainer);
+        if (current.empty()) return L"";
+    }
+    return current;
+}
+
+std::wstring resolveDocsFolder(IPortableDeviceContent* content,
+                               IPortableDeviceProperties* properties,
+                               const std::wstring& docsId,
+                               const std::wstring& folderPath) {
+    std::wstring lower = lowerOf(folderPath);
+    static const std::wstring prefix = L"/documents";
+    if (lower.compare(0, prefix.size(), prefix) != 0) return L"";
+    if (lower.size() > prefix.size() && lower[prefix.size()] != L'/') return L"";
+    std::wstring rest = folderPath.substr(prefix.size());
+    if (rest.empty() || rest == L"/") return docsId;
+    return resolveDevicePath(content, properties, docsId, rest, true);
+}
+
+std::wstring getParentId(IPortableDeviceProperties* properties,
+                         const std::wstring& objectId) {
+    ComPtr<IPortableDeviceValues> values;
+    HRESULT hr = properties->GetValues(objectId.c_str(), nullptr, values.GetAddressOf());
+    if (FAILED(hr) || !values) return L"";
+    PWSTR raw = nullptr;
+    std::wstring result;
+    if (SUCCEEDED(values->GetStringValue(WPD_OBJECT_PARENT_ID, &raw)) && raw != nullptr) {
+        result = raw;
+        CoTaskMemFree(raw);
+    }
+    return result;
+}
+
+bool folderIsEmpty(IPortableDeviceContent* content, const std::wstring& folderId) {
+    ComPtr<IEnumPortableDeviceObjectIDs> enumerator;
+    HRESULT hr = content->EnumObjects(0, folderId.c_str(), nullptr, enumerator.GetAddressOf());
+    if (FAILED(hr) || !enumerator) return false;
+    PWSTR ids[1] = {nullptr};
+    DWORD fetched = 0;
+    hr = enumerator->Next(1, ids, &fetched);
+    if (FAILED(hr)) return false;
+    for (DWORD i = 0; i < fetched; i++) {
+        if (ids[i] != nullptr) CoTaskMemFree(ids[i]);
+    }
+    return fetched == 0;
+}
+
+bool deleteFolderTree(IPortableDeviceContent* content,
+                      IPortableDeviceProperties* properties,
+                      const std::wstring& folderId) {
+    std::vector<std::pair<std::wstring, bool>> children;
+    ComPtr<IEnumPortableDeviceObjectIDs> enumerator;
+    HRESULT hr = content->EnumObjects(0, folderId.c_str(), nullptr, enumerator.GetAddressOf());
+    if (FAILED(hr) || !enumerator) return false;
+    while (hr == S_OK) {
+        PWSTR ids[16] = {nullptr};
+        DWORD fetched = 0;
+        hr = enumerator->Next(16, ids, &fetched);
+        if (FAILED(hr)) break;
+        for (DWORD i = 0; i < fetched; i++) {
+            PWSTR raw = ids[i];
+            ids[i] = nullptr;
+            if (raw == nullptr) continue;
+            std::wstring childId(raw);
+            CoTaskMemFree(raw);
+            std::wstring childName;
+            GUID contentType = GUID_NULL;
+            if (!getObjectNameAndType(properties, childId, childName, contentType)) continue;
+            children.push_back({childId, isContainer(contentType)});
+        }
+        if (fetched == 0) break;
+    }
+    for (const auto& child : children) {
+        if (child.second) {
+            deleteFolderTree(content, properties, child.first);
+        } else {
+            deleteWpdObject(content, child.first);
+        }
+    }
+    return SUCCEEDED(deleteWpdObject(content, folderId));
+}
+
+bool readWpdText(IPortableDeviceContent* content, const std::wstring& objectId,
+                 std::wstring& out) {
+    out.clear();
+    ComPtr<IPortableDeviceResources> resources;
+    HRESULT hr = content->Transfer(resources.GetAddressOf());
+    if (FAILED(hr) || !resources) return false;
+    ComPtr<IStream> stream;
+    DWORD optimal = 0;
+    hr = resources->GetStream(objectId.c_str(), WPD_RESOURCE_DEFAULT, STGM_READ,
+                              &optimal, stream.GetAddressOf());
+    if (FAILED(hr) || !stream) return false;
+    std::string bytes;
+    char buffer[256];
+    while (bytes.size() < 512) {
+        ULONG read = 0;
+        ULONG want = (ULONG)std::min<size_t>(sizeof(buffer), 512 - bytes.size());
+        hr = stream->Read(buffer, want, &read);
+        if (FAILED(hr) || read == 0) break;
+        bytes.append(buffer, read);
+    }
+    out = fromUtf8(bytes);
+    return true;
+}
+
+std::wstring trimOf(const std::wstring& text) {
+    size_t start = 0;
+    size_t end = text.size();
+    auto space = [](wchar_t ch) {
+        return ch == L' ' || ch == L'\t' || ch == L'\r' || ch == L'\n';
+    };
+    while (start < end && space(text[start])) start++;
+    while (end > start && space(text[end - 1])) end--;
+    return text.substr(start, end - start);
+}
+
+bool safeThumbnailName(const std::wstring& name) {
+    if (name.empty() || name.size() > 255) return false;
+    if (name.find_first_of(L"/\\") != std::wstring::npos) return false;
+    return name != L"." && name != L"..";
+}
+
+void cleanupWpdThumbnail(IPortableDeviceContent* content,
+                         IPortableDeviceProperties* properties,
+                         const std::wstring& coverIndex) {
+    if (coverIndex.empty()) return;
+    std::wstring indexId = resolveDevicePath(
+        content, properties, WPD_DEVICE_OBJECT_ID, coverIndex, false);
+    if (indexId.empty()) return;
+    std::wstring text;
+    if (!readWpdText(content, indexId, text)) return;
+    std::wstring tfname = trimOf(text);
+    if (!safeThumbnailName(tfname)) return;
+    std::wstring thumbId = resolveDevicePath(
+        content, properties, WPD_DEVICE_OBJECT_ID,
+        L"/system/thumbnails/" + tfname, false);
+    if (!thumbId.empty()) deleteWpdObject(content, thumbId);
+    std::wstring cacheId = resolveDevicePath(
+        content, properties, WPD_DEVICE_OBJECT_ID,
+        L"/amazon-cover-bug/" + tfname, false);
+    if (!cacheId.empty()) deleteWpdObject(content, cacheId);
+    deleteWpdObject(content, indexId);
+}
+
+void cleanupWpdSidecar(IPortableDeviceContent* content,
+                       IPortableDeviceProperties* properties,
+                       const std::wstring& docsId,
+                       const std::vector<DocFile>& remaining,
+                       const DocFile& book, const std::wstring& folderPath) {
+    std::wstring stem = stemOf(book.name);
+    std::wstring parentId = resolveDocsFolder(content, properties, docsId, folderPath);
+    if (parentId.empty()) return;
+    bool shared = false;
+    for (const auto& other : remaining) {
+        if (other.id == book.id) continue;
+        if (_wcsicmp(other.folder.c_str(), book.folder.c_str()) != 0) continue;
+        if (!isEbookName(other.name)) continue;
+        if (_wcsicmp(stemOf(other.name).c_str(), stem.c_str()) == 0) {
+            shared = true;
+            break;
+        }
+    }
+    if (shared) return;
+    std::wstring sidecarId = findChildObject(
+        content, properties, parentId, stem + L".sdr", true);
+    if (!sidecarId.empty()) deleteFolderTree(content, properties, sidecarId);
+}
+
+void pruneWpdParents(IPortableDeviceContent* content,
+                     IPortableDeviceProperties* properties,
+                     const std::wstring& docsId, const std::wstring& folderPath) {
+    std::wstring id = resolveDocsFolder(content, properties, docsId, folderPath);
+    while (!id.empty() && id != docsId) {
+        if (!folderIsEmpty(content, id)) break;
+        std::wstring parent = getParentId(properties, id);
+        if (FAILED(deleteWpdObject(content, id))) break;
+        id = parent;
+    }
+}
+
 int cmdRemove() {
     std::string raw = readAllStdin();
     std::vector<RemoveTarget> targets;
@@ -763,10 +1017,18 @@ int cmdRemove() {
         if (tab1 == std::string::npos) continue;
         size_t tab2 = line.find('\t', tab1 + 1);
         if (tab2 == std::string::npos) continue;
+        std::string folderPart = line.substr(tab2 + 1);
+        std::string coverPart;
+        size_t tab3 = folderPart.find('\t');
+        if (tab3 != std::string::npos) {
+            coverPart = folderPart.substr(tab3 + 1);
+            folderPart = folderPart.substr(0, tab3);
+        }
         RemoveTarget target;
         target.id = fromUtf8(percentDecode(line.substr(0, tab1)));
         target.name = fromUtf8(percentDecode(line.substr(tab1 + 1, tab2 - tab1 - 1)));
-        target.folder = fromUtf8(percentDecode(line.substr(tab2 + 1)));
+        target.folder = fromUtf8(percentDecode(folderPart));
+        target.coverIndex = fromUtf8(percentDecode(coverPart));
         targets.push_back(target);
     }
     if (targets.empty()) return 0;
@@ -837,14 +1099,40 @@ int cmdRemove() {
         }
     }
     if (uncertain) {
-        files.clear();
-        byId.clear();
-        if (collectDocs(content.Get(), properties.Get(), docsId, L"/documents", 8, files)) {
-            for (size_t i = 0; i < files.size(); i++) byId[files[i].id] = i;
+        std::vector<DocFile> checkFiles;
+        if (collectDocs(content.Get(), properties.Get(), docsId, L"/documents", 8, checkFiles)) {
+            std::unordered_map<std::wstring, size_t> checkById;
+            for (size_t i = 0; i < checkFiles.size(); i++) checkById[checkFiles[i].id] = i;
             for (size_t i = 0; i < targets.size(); i++) {
                 if (_wcsicmp(statuses[i], L"delete_error") != 0) continue;
-                statuses[i] = byId.find(targets[i].id) == byId.end() ? L"deleted" : L"failed";
+                statuses[i] = checkById.find(targets[i].id) == checkById.end() ? L"deleted" : L"failed";
             }
+        }
+    }
+
+    bool anyDeleted = false;
+    for (const wchar_t* status : statuses) {
+        if (_wcsicmp(status, L"deleted") == 0) {
+            anyDeleted = true;
+            break;
+        }
+    }
+    if (anyDeleted) {
+        // 书文件全部删掉后再列一次，按剩余文件判断共享的 .sdr 是否仍需保留。
+        std::vector<DocFile> remaining;
+        bool remainingOk = collectDocs(
+            content.Get(), properties.Get(), docsId, L"/documents", 8, remaining);
+        for (size_t i = 0; i < targets.size(); i++) {
+            if (_wcsicmp(statuses[i], L"deleted") != 0) continue;
+            auto found = byId.find(targets[i].id);
+            if (found == byId.end()) continue;
+            const DocFile& book = files[found->second];
+            if (remainingOk) {
+                cleanupWpdSidecar(
+                    content.Get(), properties.Get(), docsId, remaining, book, book.folder);
+            }
+            cleanupWpdThumbnail(content.Get(), properties.Get(), targets[i].coverIndex);
+            pruneWpdParents(content.Get(), properties.Get(), docsId, book.folder);
         }
     }
 

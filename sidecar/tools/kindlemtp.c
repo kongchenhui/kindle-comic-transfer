@@ -16,6 +16,7 @@
  */
 #include <libmtp.h>
 #include <libgen.h>
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -488,7 +489,244 @@ typedef struct {
     char *id;
     char *name;
     char *folder;
+    char *cover_index;
 } RemoveTarget;
+
+static int has_book_extension(const char *name) {
+    static const char *exts[] = {
+        ".kfx", ".azw3", ".azw", ".mobi", ".prc", ".pdf",
+        ".epub", ".txt", ".azw1", ".tpz", ".azw4", ".pobi", NULL,
+    };
+    if (name == NULL) return 0;
+    const char *dot = strrchr(name, '.');
+    if (dot == NULL || dot == name) return 0;
+    for (int i = 0; exts[i] != NULL; i++) {
+        if (strcasecmp(dot, exts[i]) == 0) return 1;
+    }
+    return 0;
+}
+
+static char *book_stem(const char *name) {
+    char *copy = strdup(name != NULL ? name : "");
+    if (copy == NULL) return NULL;
+    char *dot = strrchr(copy, '.');
+    if (dot != NULL && dot != copy) *dot = '\0';
+    return copy;
+}
+
+static LIBMTP_folder_t *find_folder_node(LIBMTP_folder_t *folder, uint32_t id) {
+    for (; folder != NULL; folder = folder->sibling) {
+        if (folder->folder_id == id) return folder;
+        LIBMTP_folder_t *found = find_folder_node(folder->child, id);
+        if (found != NULL) return found;
+    }
+    return NULL;
+}
+
+static void delete_folder_tree(LIBMTP_mtpdevice_t *dev, LIBMTP_file_t *files,
+                               LIBMTP_folder_t *folder) {
+    if (folder == NULL) return;
+    for (LIBMTP_file_t *f = files; f != NULL; f = f->next) {
+        if (f->parent_id == folder->folder_id && f->item_id != folder->folder_id) {
+            LIBMTP_Delete_Object(dev, f->item_id);
+        }
+    }
+    for (LIBMTP_folder_t *child = folder->child; child != NULL; child = child->sibling) {
+        delete_folder_tree(dev, files, child);
+    }
+    LIBMTP_Delete_Object(dev, folder->folder_id);
+}
+
+static int id_in_list(uint32_t id, const uint32_t *ids, size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        if (ids[i] == id) return 1;
+    }
+    return 0;
+}
+
+static int folder_has_child(LIBMTP_folder_t *folder, uint32_t parent_id,
+                            const uint32_t *deleted, size_t deleted_count) {
+    for (; folder != NULL; folder = folder->sibling) {
+        if (folder->parent_id == parent_id
+            && !id_in_list(folder->folder_id, deleted, deleted_count)) {
+            return 1;
+        }
+        if (folder_has_child(folder->child, parent_id, deleted, deleted_count)) return 1;
+    }
+    return 0;
+}
+
+static int folder_is_empty(LIBMTP_file_t *files, LIBMTP_folder_t *folders,
+                           uint32_t id, const uint32_t *deleted,
+                           size_t deleted_count) {
+    for (LIBMTP_file_t *f = files; f != NULL; f = f->next) {
+        if (f->parent_id == id) return 0;
+    }
+    return !folder_has_child(folders, id, deleted, deleted_count);
+}
+
+static LIBMTP_file_t *find_file_at_path(LIBMTP_file_t *files,
+                                        const FolderPaths *paths,
+                                        const char *path) {
+    if (files == NULL || paths == NULL || path == NULL || path[0] != '/') return NULL;
+    const char *slash = strrchr(path, '/');
+    if (slash == NULL || slash[1] == '\0') return NULL;
+    size_t folder_len = (size_t)(slash - path);
+    if (folder_len == 0) folder_len = 1;
+    char *folder = malloc(folder_len + 1);
+    if (folder == NULL) return NULL;
+    memcpy(folder, path, folder_len);
+    folder[folder_len] = '\0';
+    const char *name = slash + 1;
+    uint32_t folder_id = (uint32_t)-1;
+    if (strcmp(folder, "/") == 0) folder_id = 0;
+    for (size_t i = 0; i < paths->length && folder_id == (uint32_t)-1; i++) {
+        if (strcasecmp(paths->items[i].path, folder) == 0) {
+            folder_id = paths->items[i].id;
+        }
+    }
+    free(folder);
+    if (folder_id == (uint32_t)-1) return NULL;
+    for (LIBMTP_file_t *f = files; f != NULL; f = f->next) {
+        if (f->parent_id == folder_id && f->filename != NULL
+            && strcmp(f->filename, name) == 0) {
+            return f;
+        }
+    }
+    return NULL;
+}
+
+static char *read_device_text(LIBMTP_mtpdevice_t *dev, uint32_t item_id, size_t limit) {
+    char template[] = "/tmp/kindlemtp-cover-XXXXXX";
+    int fd = mkstemp(template);
+    if (fd < 0) return NULL;
+    char *text = NULL;
+    if (LIBMTP_Get_File_To_File_Descriptor(dev, item_id, fd, NULL, NULL) == 0
+        && lseek(fd, 0, SEEK_SET) >= 0) {
+        text = calloc(limit + 1, 1);
+        if (text != NULL) {
+            ssize_t got = read(fd, text, limit);
+            if (got < 0) {
+                free(text);
+                text = NULL;
+            } else {
+                text[got] = '\0';
+            }
+        }
+    }
+    close(fd);
+    unlink(template);
+    return text;
+}
+
+static void cleanup_cover_thumbnail(LIBMTP_mtpdevice_t *dev, LIBMTP_file_t *files,
+                                    const FolderPaths *paths,
+                                    const char *cover_index) {
+    if (files == NULL || paths == NULL || cover_index == NULL || cover_index[0] == '\0') {
+        return;
+    }
+    LIBMTP_file_t *index = find_file_at_path(files, paths, cover_index);
+    if (index == NULL) return;
+    char *raw = read_device_text(dev, index->item_id, 512);
+    if (raw == NULL) return;
+    char *start = raw;
+    while (*start != '\0' && isspace((unsigned char)*start)) start++;
+    char *end = start + strlen(start);
+    while (end > start && isspace((unsigned char)end[-1])) *--end = '\0';
+    size_t length = strlen(start);
+    if (length > 0 && length < 250
+        && strchr(start, '/') == NULL && strchr(start, '\\') == NULL
+        && strcmp(start, ".") != 0 && strcmp(start, "..") != 0) {
+        char path[512];
+        snprintf(path, sizeof(path), "/system/thumbnails/%s", start);
+        LIBMTP_file_t *thumb = find_file_at_path(files, paths, path);
+        if (thumb != NULL) LIBMTP_Delete_Object(dev, thumb->item_id);
+        snprintf(path, sizeof(path), "/amazon-cover-bug/%s", start);
+        LIBMTP_file_t *cache = find_file_at_path(files, paths, path);
+        if (cache != NULL) LIBMTP_Delete_Object(dev, cache->item_id);
+        LIBMTP_Delete_Object(dev, index->item_id);
+    }
+    free(raw);
+}
+
+static void cleanup_kindle_sidecar(LIBMTP_mtpdevice_t *dev, LIBMTP_file_t *files,
+                                   LIBMTP_folder_t *folders, const FolderPaths *paths,
+                                   const char *name, const char *folder,
+                                   const char *cover_index) {
+    if (files != NULL && folders != NULL && paths != NULL && name != NULL && folder != NULL) {
+        char *stem = book_stem(name);
+        if (stem != NULL) {
+            uint32_t parent_id = (uint32_t)-1;
+            for (size_t i = 0; i < paths->length; i++) {
+                if (strcasecmp(paths->items[i].path, folder) == 0) {
+                    parent_id = paths->items[i].id;
+                    break;
+                }
+            }
+            int shared = 0;
+            if (parent_id != (uint32_t)-1) {
+                for (LIBMTP_file_t *f = files; f != NULL; f = f->next) {
+                    if (f->parent_id != parent_id || f->filename == NULL) continue;
+                    if (strcmp(f->filename, name) == 0) continue;
+                    if (!has_book_extension(f->filename)) continue;
+                    char *other = book_stem(f->filename);
+                    if (other != NULL && strcasecmp(other, stem) == 0) shared = 1;
+                    free(other);
+                    if (shared) break;
+                }
+            }
+            if (!shared && parent_id != (uint32_t)-1) {
+                size_t path_length = strlen(folder) + strlen(stem) + 8;
+                char *sidecar_path = malloc(path_length);
+                if (sidecar_path != NULL) {
+                    snprintf(sidecar_path, path_length, "%s/%s.sdr", folder, stem);
+                    uint32_t sidecar_id = lookup_folder_id(folders, sidecar_path, "");
+                    if (sidecar_id != (uint32_t)-1) {
+                        LIBMTP_folder_t *node = find_folder_node(folders, sidecar_id);
+                        if (node != NULL) delete_folder_tree(dev, files, node);
+                    }
+                    free(sidecar_path);
+                }
+            }
+            free(stem);
+        }
+    }
+    cleanup_cover_thumbnail(dev, files, paths, cover_index);
+}
+
+static void prune_empty_folders(LIBMTP_mtpdevice_t *dev, LIBMTP_file_t *files,
+                                LIBMTP_folder_t *folders, const FolderPaths *paths,
+                                const char *folder, uint32_t docs_id,
+                                uint32_t *deleted, size_t *deleted_count,
+                                size_t capacity) {
+    if (files == NULL || folders == NULL || paths == NULL || folder == NULL) return;
+    uint32_t id = (uint32_t)-1;
+    for (size_t i = 0; i < paths->length; i++) {
+        if (strcasecmp(paths->items[i].path, folder) == 0) {
+            id = paths->items[i].id;
+            break;
+        }
+    }
+    while (id != (uint32_t)-1 && id != docs_id && id != 0
+           && !id_in_list(id, deleted, *deleted_count)) {
+        if (!folder_is_empty(files, folders, id, deleted, *deleted_count)) break;
+        LIBMTP_folder_t *node = find_folder_node(folders, id);
+        uint32_t parent = node != NULL ? node->parent_id : (uint32_t)-1;
+        if (LIBMTP_Delete_Object(dev, id) != 0) break;
+        if (*deleted_count < capacity) deleted[(*deleted_count)++] = id;
+        id = parent;
+    }
+}
+
+static void free_remove_targets(RemoveTarget *targets, size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        free(targets[i].id);
+        free(targets[i].name);
+        free(targets[i].folder);
+        free(targets[i].cover_index);
+    }
+    free(targets);
+}
 
 static char *read_all_stdin(void) {
     size_t capacity = 4096;
@@ -539,6 +777,12 @@ static int cmd_remove(void) {
         if (tab2 == NULL) continue;
         *tab2 = '\0';
         char *third = tab2 + 1;
+        char *fourth = NULL;
+        char *tab3 = strchr(third, '\t');
+        if (tab3 != NULL) {
+            *tab3 = '\0';
+            fourth = tab3 + 1;
+        }
         if (target_count == target_capacity) {
             size_t next = target_capacity == 0 ? 16 : target_capacity * 2;
             RemoveTarget *grown = realloc(targets, next * sizeof(RemoveTarget));
@@ -549,20 +793,19 @@ static int cmd_remove(void) {
         targets[target_count].id = url_decode(first);
         targets[target_count].name = url_decode(second);
         targets[target_count].folder = url_decode(third);
+        targets[target_count].cover_index = url_decode(fourth != NULL ? fourth : "");
         target_count++;
     }
 
     if (target_count == 0) {
+        free(targets);
         free(input);
         return 0;
     }
 
     LIBMTP_mtpdevice_t *dev = open_kindle();
     if (dev == NULL) {
-        for (size_t i = 0; i < target_count; i++) {
-            free(targets[i].id); free(targets[i].name); free(targets[i].folder);
-        }
-        free(targets);
+        free_remove_targets(targets, target_count);
         free(input);
         return 1;
     }
@@ -577,10 +820,7 @@ static int cmd_remove(void) {
         if (folders != NULL) LIBMTP_destroy_folder_t(folders);
         if (files != NULL) LIBMTP_destroy_file_t(files);
         LIBMTP_Release_Device(dev);
-        for (size_t i = 0; i < target_count; i++) {
-            free(targets[i].id); free(targets[i].name); free(targets[i].folder);
-        }
-        free(targets);
+        free_remove_targets(targets, target_count);
         free(input);
         return 1;
     }
@@ -646,6 +886,56 @@ static int cmd_remove(void) {
         }
     }
 
+    int has_deleted = 0;
+    for (size_t i = 0; i < target_count; i++) {
+        if (results[i] != NULL && strcmp(results[i], "deleted") == 0) {
+            has_deleted = 1;
+            break;
+        }
+    }
+    if (has_deleted) {
+        // 书文件删完后再列一次，按剩余文件判断共享的 .sdr 是否仍需保留。
+        LIBMTP_file_t *fresh_files = LIBMTP_Get_Filelisting_With_Callback(dev, NULL, NULL);
+        LIBMTP_folder_t *fresh_folders = LIBMTP_Get_Folder_List(dev);
+        FolderPaths fresh_paths = {0};
+        if (fresh_folders != NULL) collect_folder_paths(fresh_folders, "", &fresh_paths);
+        if (fresh_files != NULL && fresh_folders != NULL) {
+            for (size_t i = 0; i < target_count; i++) {
+                if (results[i] == NULL || strcmp(results[i], "deleted") != 0) continue;
+                cleanup_kindle_sidecar(
+                    dev, fresh_files, fresh_folders, &fresh_paths,
+                    targets[i].name, targets[i].folder, targets[i].cover_index);
+            }
+        }
+        if (fresh_folders != NULL) LIBMTP_destroy_folder_t(fresh_folders);
+        if (fresh_files != NULL) LIBMTP_destroy_file_t(fresh_files);
+        folder_paths_free(&fresh_paths);
+
+        // 侧车和缩略图删掉后再列一次，清理已经变空的父目录。
+        LIBMTP_file_t *prune_files = LIBMTP_Get_Filelisting_With_Callback(dev, NULL, NULL);
+        LIBMTP_folder_t *prune_folders = LIBMTP_Get_Folder_List(dev);
+        FolderPaths prune_paths = {0};
+        if (prune_folders != NULL) collect_folder_paths(prune_folders, "", &prune_paths);
+        if (prune_files != NULL && prune_folders != NULL) {
+            uint32_t docs_id = lookup_folder_id(prune_folders, "/documents", "");
+            size_t capacity = target_count * 16 + 16;
+            uint32_t *pruned = calloc(capacity, sizeof(uint32_t));
+            size_t pruned_count = 0;
+            if (pruned != NULL) {
+                for (size_t i = 0; i < target_count; i++) {
+                    if (results[i] == NULL || strcmp(results[i], "deleted") != 0) continue;
+                    prune_empty_folders(
+                        dev, prune_files, prune_folders, &prune_paths,
+                        targets[i].folder, docs_id, pruned, &pruned_count, capacity);
+                }
+                free(pruned);
+            }
+        }
+        if (prune_folders != NULL) LIBMTP_destroy_folder_t(prune_folders);
+        if (prune_files != NULL) LIBMTP_destroy_file_t(prune_files);
+        folder_paths_free(&prune_paths);
+    }
+
     for (size_t i = 0; i < target_count; i++) {
         const char *status = results[i] == NULL ? "failed" : results[i];
         if (strcmp(status, "delete_error") == 0) status = "failed";
@@ -665,10 +955,7 @@ static int cmd_remove(void) {
     if (folders != NULL) LIBMTP_destroy_folder_t(folders);
     if (files != NULL) LIBMTP_destroy_file_t(files);
     LIBMTP_Release_Device(dev);
-    for (size_t i = 0; i < target_count; i++) {
-        free(targets[i].id); free(targets[i].name); free(targets[i].folder);
-    }
-    free(targets);
+    free_remove_targets(targets, target_count);
     free(input);
     return 0;
 }
